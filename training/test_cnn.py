@@ -122,3 +122,43 @@ def test_macro_f1_on_a_tiny_confusion_matrix():
     # F1 = 2 * tp / (support + predicted): class 0 is 4/6, class 1 is 4/5, class 2 is 0. Classes 3 to 5 are absent.
     assert res["macro_f1"] == pytest.approx((4 / 6 + 4 / 5 + 0) / 3)
     assert res["accuracy"] == pytest.approx(4 / 6)
+
+
+def run_tiny_training(tmp_path, name, *extra):
+    """Train for 2 epochs on a tiny synthetic cache and return the run's log rows and checkpoint folder."""
+    import csv
+
+    import train
+
+    spans = [(1, 40, 8), (2, 40, 8), (3, 40, 8), (6, 40, 8), (7, 40, 8)] * 2
+    (tmp_path / name).mkdir()
+    cache = make_cache(tmp_path / name, {"user1_e1": (1, spans), "user2_e1": (2, spans), "user3_e1": (3, spans)})
+    splits = tmp_path / name / "splits.json"
+    splits.write_text(json.dumps(SPLITS), encoding="utf-8")
+    runs, ckpts = tmp_path / name / "runs", tmp_path / name / "checkpoints"
+    code = train.main([
+        "--cache", str(cache), "--splits", str(splits), "--epoch-windows", "128", "--batch-size", "32",
+        "--max-epochs", "2", "--num-workers", "0", "--run-name", "t", "--runs-dir", str(runs),
+        "--checkpoints-dir", str(ckpts), *extra,
+    ])
+    assert code == 0
+    with open(runs / "t" / "log.csv", newline="", encoding="utf-8") as f:
+        return list(csv.DictReader(f)), ckpts / "t"
+
+
+def test_cosine_length_is_its_own_flag_and_last_checkpoint_is_saved(tmp_path):
+    rows, ckpt_dir = run_tiny_training(tmp_path, "short", "--cosine-epochs", "2", "--model-name", "cnn-test")
+    assert float(rows[-1]["lr"]) == pytest.approx(0.0, abs=1e-9)  # The schedule has ended after 2 of 2 epochs.
+    assert {r["model"] for r in rows} == {"cnn-test"}
+    last = torch.load(ckpt_dir / "last.pt", weights_only=True)
+    best = torch.load(ckpt_dir / "best.pt", weights_only=True)
+    assert last["epoch"] == 2 and last["model"] == "cnn-test" and best["epoch"] in (1, 2)
+    assert last["config"]["cosine_epochs"] == 2
+
+    rows, _ = run_tiny_training(tmp_path, "long", "--cosine-epochs", "4")
+    assert float(rows[-1]["lr"]) == pytest.approx(0.5e-3, rel=1e-3)  # Halfway through a 4-epoch cosine.
+
+
+def test_cosine_epochs_shorter_than_max_epochs_is_refused(tmp_path):
+    with pytest.raises(SystemExit):
+        run_tiny_training(tmp_path, "bad", "--cosine-epochs", "1")

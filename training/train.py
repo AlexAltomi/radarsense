@@ -11,7 +11,8 @@ from every user, and inside each user the gesture classes get equal shares and t
 gesture share (`BalancedUserSampler`). The loss is not weighted.
 
 Each run writes to training/runs/<run>/ (TensorBoard events, log.csv and config.json) and the best checkpoint to
-training/checkpoints/<run>/best.pt. Both folders are ignored by git.
+training/checkpoints/<run>/best.pt (best validation macro-F1) and last.pt (last epoch run). Both folders are
+ignored by git.
 """
 import argparse
 import csv
@@ -123,10 +124,19 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--none-ratio", type=float, default=2.0, help="no-gesture share relative to one gesture class")
     ap.add_argument("--num-workers", type=int, default=2, help="data loader workers; 2 was faster than 0 in --bench-workers")
     ap.add_argument("--bench-workers", action="store_true", help="time num_workers 0 and 2, then exit")
+    ap.add_argument(
+        "--cosine-epochs", type=int, default=30,
+        help="length of the cosine schedule in epochs; it must be at least --max-epochs",
+    )
+    ap.add_argument("--model-name", default=MODEL_NAME, help="name stamped on every number of the run")
     ap.add_argument("--run-name", default=None)
+    ap.add_argument("--runs-dir", type=Path, default=RUNS)
+    ap.add_argument("--checkpoints-dir", type=Path, default=CHECKPOINTS)
     args = ap.parse_args(argv)
+    if args.cosine_epochs < args.max_epochs:
+        ap.error("--cosine-epochs must be at least --max-epochs, or the cosine schedule would rise again.")
 
-    run = args.run_name or f"{MODEL_NAME}-seed{args.seed}"
+    run = args.run_name or f"{args.model_name}-seed{args.seed}"
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     seed_everything(args.seed)
 
@@ -154,7 +164,7 @@ def main(argv: list[str] | None = None) -> int:
 
     model = GestureCNN().to(device)
     n_params = parameter_count(model)
-    print(f"{MODEL_NAME} has {n_params} parameters. Train windows: {len(train_rows)}, validation windows: {len(val_rows)}.")
+    print(f"{args.model_name} has {n_params} parameters. Train windows: {len(train_rows)}, validation windows: {len(val_rows)}.")
     share = np.bincount(train_rows["cls"][sampler.epoch_indices(0)[:epoch_len]], minlength=N_CLASSES) / epoch_len
     print("Class share of the sampled epoch 0:", ", ".join(f"{s:.3f}" for s in share))
 
@@ -163,17 +173,18 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     opt = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=args.weight_decay)
-    sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=args.max_epochs * steps)
+    sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=args.cosine_epochs * steps)
     scaler = torch.amp.GradScaler(device.type, enabled=device.type == "cuda")
     loader = make_loader(TrainStream(*dataset_args), args.batch_size, args.num_workers)
     val_reader = CacheReader(args.cache, members)
     y_val = val_rows["cls"].astype(int)
 
-    run_dir, ckpt_dir = RUNS / run, CHECKPOINTS / run
+    run_dir, ckpt_dir = args.runs_dir / run, args.checkpoints_dir / run
     run_dir.mkdir(parents=True, exist_ok=True)
     ckpt_dir.mkdir(parents=True, exist_ok=True)
-    config = vars(args) | {
-        "cache": str(args.cache), "splits": str(args.splits), "model": MODEL_NAME, "commit": commit, "cache_id": cache_id,
+    # Paths become strings, because checkpoints are loaded with weights_only=True, which accepts plain types only.
+    config = {k: str(v) if isinstance(v, Path) else v for k, v in vars(args).items()} | {
+        "model": args.model_name, "commit": commit, "cache_id": cache_id,
         "parameters": n_params, "steps_per_epoch": steps, "windows_per_epoch": epoch_len, "max_shift": MAX_SHIFT,
         "max_db": MAX_DB, "noise_std": NOISE_STD, "db_range": db_range, "device": device.type,
     }
@@ -202,7 +213,7 @@ def main(argv: list[str] | None = None) -> int:
             row = {
                 "epoch": epoch, "train_loss": round(train_loss, 5), "val_loss": round(val_loss, 5),
                 "val_macro_f1": round(res["macro_f1"], 5), "val_accuracy": round(res["accuracy"], 5),
-                "lr": opt.param_groups[0]["lr"], "epoch_seconds": round(seconds, 1), "model": MODEL_NAME,
+                "lr": opt.param_groups[0]["lr"], "epoch_seconds": round(seconds, 1), "model": args.model_name,
                 "commit": commit, "cache": cache_id,
             }
             csv_out.writerow(row)
@@ -212,15 +223,14 @@ def main(argv: list[str] | None = None) -> int:
             curve.append(row)
 
             improved = res["macro_f1"] > best_f1
+            state = {
+                "model_state": model.state_dict(), "model": args.model_name, "epoch": epoch,
+                "val_macro_f1": res["macro_f1"], "commit": commit, "cache_id": cache_id, "config": config,
+            }
+            torch.save(state, ckpt_dir / "last.pt")
             if improved:
                 best_f1, best_epoch = res["macro_f1"], epoch
-                torch.save(
-                    {
-                        "model_state": model.state_dict(), "model": MODEL_NAME, "epoch": epoch,
-                        "val_macro_f1": best_f1, "commit": commit, "cache_id": cache_id, "config": config,
-                    },
-                    ckpt_dir / "best.pt",
-                )
+                torch.save(state, ckpt_dir / "best.pt")
             print(
                 f"epoch {epoch:2d}  train loss {train_loss:.4f}  val loss {val_loss:.4f}  val macro-F1 {res['macro_f1']:.4f}  "
                 f"val acc {res['accuracy']:.4f}  {seconds:.1f} s{'  *best*' if improved else ''}",
