@@ -124,14 +124,11 @@ def noise_comparison(log: Path, baselines: dict[str, dict]) -> list[str]:
     for name, b in baselines.items():
         diff = mean - b["macro_f1"]
         if abs(diff) <= std:
-            verdict = "about equal to"
+            verdict = f"about equal to {name} within the noise"
         else:
-            verdict = "above" if diff > 0 else "below"
+            verdict = f"{'above' if diff > 0 else 'below'} {name} by more than one standard deviation"
         out.append("")
-        out.append(
-            f"- Against {name} ({b['macro_f1']:.4f}) the difference is {diff:+.4f}, which is {verdict} {name} "
-            f"within the noise (one standard deviation is {std:.4f})."
-        )
+        out.append(f"- Against {name} ({b['macro_f1']:.4f}) the difference is {diff:+.4f}, which is {verdict} (standard deviation {std:.4f}).")
     out += [
         "",
         "These are single-seed numbers on two validation users, so differences of this size are not established.",
