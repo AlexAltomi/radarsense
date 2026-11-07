@@ -106,6 +106,39 @@ def confusion_figure(cm: np.ndarray, path: Path, title: str) -> None:
     plt.close(fig)
 
 
+def last_epochs(log: Path, n: int = 5) -> np.ndarray:
+    """Return the validation macro-F1 of the last n epochs of the run."""
+    with open(log, newline="", encoding="utf-8") as f:
+        return np.array([float(r["val_macro_f1"]) for r in csv.DictReader(f)][-n:])
+
+
+def noise_comparison(log: Path, baselines: dict[str, dict]) -> list[str]:
+    """Compare the mean of the last 5 epochs with each baseline, taking the epoch-to-epoch spread as the noise."""
+    last = last_epochs(log)
+    mean, std = float(last.mean()), float(last.std(ddof=1))
+    out = ["", "### Typical epochs against the baselines", ""]
+    out.append(
+        f"The mean macro-F1 of the last {len(last)} epochs is {mean:.4f} with a standard deviation of {std:.4f} "
+        "between epochs. This is the better guide to the level of the model than the chosen epoch."
+    )
+    for name, b in baselines.items():
+        diff = mean - b["macro_f1"]
+        if abs(diff) <= std:
+            verdict = "about equal to"
+        else:
+            verdict = "above" if diff > 0 else "below"
+        out.append("")
+        out.append(
+            f"- Against {name} ({b['macro_f1']:.4f}) the difference is {diff:+.4f}, which is {verdict} {name} "
+            f"within the noise (one standard deviation is {std:.4f})."
+        )
+    out += [
+        "",
+        "These are single-seed numbers on two validation users, so differences of this size are not established.",
+    ]
+    return out
+
+
 def history_markdown(log: Path, chosen: int) -> list[str]:
     """Return the validation macro-F1 of every epoch of the run, and the mean and spread of the last 5 epochs."""
     with open(log, newline="", encoding="utf-8") as f:
@@ -242,7 +275,11 @@ def main(argv: list[str] | None = None) -> int:
         out.append(f"| {cls_label(c)} | " + " | ".join(cells) + " |")
     for name, b in baselines.items():
         out.append("")
-        out.append(f"{MODEL_NAME} minus {name} in macro-F1: {res['macro_f1'] - b['macro_f1']:+.4f}.")
+        out.append(
+            f"{MODEL_NAME} at the chosen epoch minus {name} in macro-F1: {res['macro_f1'] - b['macro_f1']:+.4f}. "
+            "The chosen epoch is the best of a noisy sequence, so this difference is optimistic."
+        )
+    out += noise_comparison(args.log, baselines)
 
     out += ["", "## Windows inside the rule and near its edge", ""]
     out += [
