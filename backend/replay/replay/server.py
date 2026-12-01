@@ -122,9 +122,18 @@ def create_app(cache_dir: str | Path | None = None, splits_path: str | Path | No
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         app.state.index = await asyncio.to_thread(ReplayIndex, cache, load_splits(splits_file))
+        if len(app.state.index.recs) == 0:  # Otherwise the server looks healthy and refuses every start.
+            raise RuntimeError(
+                f"No usable recordings in {cache}. Build the processed cache, or set RADARSENSE_DATA_DIR (Docker) "
+                "or RADARSENSE_CACHE_DIR to the folder that holds it."
+            )
         yield
 
     app = FastAPI(title="RadarSense replay server", lifespan=lifespan)
+
+    @app.get("/health")
+    def health() -> dict:  # Requests are served only after the lifespan has built the index.
+        return {"status": "ok", "service": "replay"}
 
     @app.websocket("/ws/stream")
     async def stream(ws: WebSocket) -> None:

@@ -70,20 +70,55 @@ pyright
 The tests use small synthetic data and do not need the dataset. Pyright is installed globally with
 `npm install -g pyright`, and its settings are in `pyrightconfig.json`.
 
+## Starting the servers
+
+Docker Compose runs the replay server, the API and Caddy, which serves both on port 8080 of this computer only.
+
+```
+docker compose up --build
+```
+
+The data folder is `./data` unless `RADARSENSE_DATA_DIR` names another one. A fresh clone has no data, so point it at
+the folder that already holds it:
+
+```
+$env:RADARSENSE_DATA_DIR = "D:\radarsense-data"
+docker compose up --build
+```
+
+It must hold `processed` (the cache built from the dataset, see above), and it receives `models` and `db`. Without the
+cache the replay server stops with "No usable recordings", and only the API works. `docker compose down` stops
+everything.
+
+To register models through this stack, put `RADARSENSE_UPLOAD_TOKEN=<a long random token>` in a file named `.env` in
+the repository root before starting. Git ignores it and no image contains it. With no token, uploads are refused.
+
+Check the stream with:
+
+```
+$env:PYTHONPATH = "dsp;backend\replay"
+.venv\Scripts\python.exe -m replay.check --url ws://127.0.0.1:8080/ws/stream --seconds 60
+```
+
+It passes at 32 frames per second or more with no missing frame.
+
+If Caddy cannot use port 8080, stop whatever else listens there, for example an API started without Docker.
+
 ## Android notes
 - targetSdk = 34 on purpose: apps targeting API 37+ are blocked from local-network
   addresses (ACCESS_LOCAL_NETWORK, Android 17), and the replay server is reached
   over the local network. Revisit only if the app ever needs to target 37+.
 
 ### Watching the replay stream on the emulator
-1. Start the replay server in its own PowerShell terminal from the repository root (the cache in `data/processed`
-   must exist):
+1. Start the servers with `docker compose up` (see "Starting the servers"). Without Docker, start the replay server in
+   its own PowerShell terminal from the repository root and use port 8001 in the app's address:
    ```
    $env:PYTHONPATH = "dsp;backend\replay"
    .venv\Scripts\python.exe -m uvicorn replay.main:app --port 8001
    ```
 2. Start the emulator and run the app from Android Studio.
-3. On the Connect screen, keep the default URL `ws://10.0.2.2:8001/ws/stream` and press Start. The Live screen then
+3. On the Connect screen, keep the default URL `ws://10.0.2.2:8080/ws/stream` and press Start. An app that saved the
+   older address keeps it until you tap Reset to defaults on the Settings screen. The Live screen then
    shows channel 0 as a heatmap, the expected class from the frame header, and the measured frame rate (about 33 fps).
 
 The app unit tests run with `cd android` and `gradlew.bat testDebugUnitTest`.
@@ -91,7 +126,8 @@ The app unit tests run with `cd android` and `gradlew.bat testDebugUnitTest`.
 ## Model registry
 The API keeps the exported models, so that the app can later download a newer one.
 
-1. Choose a long random upload token and start the API from the repository root in its own PowerShell terminal:
+1. Choose a long random upload token. With Docker, put it in `.env` (see "Starting the servers") and skip to step 2.
+   Without Docker, start the API from the repository root in its own PowerShell terminal:
    ```
    $env:PYTHONPATH = "backend\api"
    $env:RADARSENSE_UPLOAD_TOKEN = "<your token>"
@@ -115,7 +151,7 @@ and SHA-256 match the download and the model loads.
 
 `GET /api/models/latest` describes the model that was registered last, and `GET /api/models/<version>/file`
 downloads it. Model files go to `data/models/registry` and the database to `data/db/api.db`
-(`RADARSENSE_MODELS_DIR` and `RADARSENSE_DB_PATH` change this).
+(`RADARSENSE_MODELS_DIR` and `RADARSENSE_DB_PATH` change this when the API runs without Docker).
 
 Uploads need the token and are refused when none is set. The API listens on `127.0.0.1` only, which the emulator
 reaches as `10.0.2.2`. It uses plain HTTP and the models are not signed: the SHA-256 finds a damaged download, but
