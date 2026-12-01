@@ -79,11 +79,12 @@ def test_the_docker_job_builds_both_images_checks_the_api_and_always_cleans_up()
     assert "RADARSENSE_DATA_DIR" not in docker
 
 
-def test_a_failing_android_unit_test_fails_the_job_but_lint_is_only_advisory():
+def test_a_failing_android_unit_test_or_a_lint_error_fails_the_job():
     android = job("android")
 
     assert "testDebugUnitTest assembleDebug" in android
-    assert re.search(r"lintDebug\n\s+continue-on-error: true", android)
+    assert "lintDebug" in android
+    assert "continue-on-error" not in android
     unit_test_step = step(android, "testDebugUnitTest")
     assert "continue-on-error" not in unit_test_step
 
