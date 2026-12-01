@@ -3,11 +3,16 @@ package com.radarsense.app.ui.stream
 import com.radarsense.app.data.net.FrameSource
 import com.radarsense.app.data.net.StartRequest
 import com.radarsense.app.data.net.StreamEvent
+import com.radarsense.app.domain.AppSettings
+import com.radarsense.app.domain.Check
+import com.radarsense.app.domain.DefaultSettingsProvider
 import com.radarsense.app.domain.Frame
+import com.radarsense.app.domain.SettingsProvider
 import com.radarsense.app.domain.GestureClassifier
 import com.radarsense.app.domain.Prediction
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
@@ -15,6 +20,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
@@ -80,6 +86,27 @@ class StreamViewModelTest {
     private var windowsDue = 0L
     private lateinit var classifier: FakeClassifier
     private lateinit var vm: StreamViewModel
+    private var settingsProvider: SettingsProvider = DefaultSettingsProvider
+
+    /** Settings held in memory. Tests change [settings] to show that a running stream does not notice. */
+    private class FakeSettings(@Volatile var settings: AppSettings) : SettingsProvider {
+        val savedUrls = CopyOnWriteArrayList<String>()
+        val reads = AtomicInteger(0)
+        override suspend fun current(): AppSettings {
+            reads.incrementAndGet()
+            return settings
+        }
+        override suspend fun saveServerUrl(url: String): Check<String> {
+            savedUrls.add(url)
+            settings = settings.copy(serverUrl = url)
+            return Check.Ok(url)
+        }
+    }
+
+    // Each test gets its own two threads, so tests do not share the global Default pool and nothing from one test
+    // can still be running on a thread that the next test uses.
+    private val ingestExecutor = Executors.newSingleThreadExecutor()
+    private val inferenceExecutor = Executors.newSingleThreadExecutor()
 
     @Before
     fun setUp() {
@@ -88,14 +115,31 @@ class StreamViewModelTest {
 
     @After
     fun tearDown() {
-        classifier.gate?.countDown()
-        vm.stop()
-        Dispatchers.resetMain()
+        try {
+            if (::classifier.isInitialized) classifier.gate?.countDown()
+            if (::vm.isInitialized) {
+                vm.stop()
+                // stop() works in the background. Wait until it is finished, so no coroutine of this test is still
+                // running when the next test replaces Dispatchers.Main.
+                waitUntil("the stream to stop") { vm.state.value.status == StreamStatus.Idle }
+            }
+        } finally {
+            ingestExecutor.shutdown()
+            inferenceExecutor.shutdown()
+            Dispatchers.resetMain()
+        }
     }
 
     private fun startWith(vararg script: Prediction) {
         classifier = FakeClassifier(script.toList())
-        vm = StreamViewModel(classifierProvider = { classifier }, source = source, clock = clockNanos::get)
+        vm = StreamViewModel(
+            classifierProvider = { classifier },
+            source = source,
+            clock = clockNanos::get,
+            ingestDispatcher = ingestExecutor.asCoroutineDispatcher(),
+            inferenceDispatcher = inferenceExecutor.asCoroutineDispatcher(),
+            settingsProvider = settingsProvider,
+        )
         vm.start()
     }
 
@@ -311,6 +355,84 @@ class StreamViewModelTest {
         } finally {
             collector.cancel()
         }
+    }
+
+    /** Fires once at baseNanos, then a "none" 300 ms later, then two more of the same gesture at 400 and 500 ms. */
+    private fun runCooldownScenario(): Int {
+        startWith(
+            prediction(gestureA), prediction(gestureA), // fires at baseNanos
+            prediction(none), prediction(gestureA), prediction(gestureA),
+        )
+        sendWindow(baseNanos)
+        sendWindow(baseNanos)
+        assertEquals(1, state.fireCount)
+        sendWindow(baseNanos + 300_000_000L) // "none": re-arms only if the cooldown is already over
+        sendWindow(baseNanos + 400_000_000L)
+        sendWindow(baseNanos + 500_000_000L)
+        return state.fireCount
+    }
+
+    @Test
+    fun theDefaultCooldownBlocksASecondFireAt500Ms() {
+        assertEquals(1, runCooldownScenario())
+    }
+
+    @Test
+    fun aShorterCooldownFromTheSettingsAllowsASecondFireEarlier() {
+        settingsProvider = FakeSettings(AppSettings(cooldownMs = 200))
+        assertEquals(2, runCooldownScenario())
+    }
+
+    @Test
+    fun theThresholdFromTheSettingsIsUsed() {
+        settingsProvider = FakeSettings(AppSettings(confidenceThreshold = 0.95f))
+        startWith(prediction(gestureA, 0.9f), prediction(gestureA, 0.9f))
+        sendWindow(baseNanos)
+        sendWindow(baseNanos)
+        assertEquals("0.9 is below the 0.95 threshold", 0, state.fireCount)
+    }
+
+    @Test
+    fun aSettingChangedWhileTheStreamRunsOnlyCountsFromTheNextStream() {
+        val fake = FakeSettings(AppSettings())
+        settingsProvider = fake
+        startWith(
+            prediction(gestureA), prediction(gestureA), // fires at baseNanos
+            prediction(none), prediction(gestureA), prediction(gestureA),
+        )
+        waitUntil("the stream has read its settings") { fake.reads.get() >= 2 } // one read at start-up, one per stream
+        fake.settings = fake.settings.copy(cooldownMs = 200) // changed after the stream started
+        sendWindow(baseNanos)
+        sendWindow(baseNanos)
+        sendWindow(baseNanos + 300_000_000L)
+        sendWindow(baseNanos + 400_000_000L)
+        sendWindow(baseNanos + 500_000_000L)
+        assertEquals("the running stream still has the 600 ms cooldown", 1, state.fireCount)
+    }
+
+    @Test
+    fun theServerAddressIsSavedWhenTheStreamStartsAndShownAgainNextTime() {
+        val fake = FakeSettings(AppSettings(serverUrl = "ws://192.168.1.5:8001/ws/stream"))
+        settingsProvider = fake
+        startWith(prediction(none))
+        waitUntil("saved address shown") { state.serverUrl == "ws://192.168.1.5:8001/ws/stream" }
+        vm.setServerUrl("ws://example.test:9000/ws/stream")
+        vm.start()
+        waitUntil("address saved") { fake.savedUrls.contains("ws://example.test:9000/ws/stream") }
+    }
+
+    @Test
+    fun aBadServerAddressDoesNotStartAStreamAndIsNotSaved() {
+        val fake = FakeSettings(AppSettings())
+        settingsProvider = fake
+        startWith(prediction(none))
+        waitUntil("first start saved") { fake.savedUrls.isNotEmpty() }
+        fake.savedUrls.clear()
+        vm.setServerUrl("not a url")
+        vm.start()
+        val status = state.status
+        assertTrue("expected an error but got $status", status is StreamStatus.Failed)
+        assertTrue(fake.savedUrls.isEmpty())
     }
 
     @Test
