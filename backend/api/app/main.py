@@ -1,28 +1,31 @@
-"""RadarSense API: health check and the model registry.
+"""RadarSense API: health check, the model registry and the metrics the app sends.
 
 Entry point: `uvicorn app.main:app`. Settings come from environment variables:
 
-- RADARSENSE_UPLOAD_TOKEN: the token an upload must send. With no token, uploads are refused.
+- RADARSENSE_UPLOAD_TOKEN: the token a model upload must send. With no token, uploads are refused. Metrics need none.
 - RADARSENSE_MODELS_DIR: folder of the registered model files (default data/models/registry).
 - RADARSENSE_DB_PATH: the SQLite file (default data/db/api.db).
 """
 import hmac
 import json
 import os
-import re
 from pathlib import Path
 from typing import Annotated
 
 from fastapi import FastAPI, File, HTTPException, Request, UploadFile
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, JSONResponse
+from pydantic import ValidationError
 
-from app.registry import DuplicateVersion, Registry
+from app.metrics import MAX_ROWS, Metrics, MetricsStore
+from app.registry import VERSION_PATTERN, DuplicateVersion, Registry
 
 MAX_MODEL_BYTES = 20 * 1024 * 1024
 MAX_CARD_BYTES = 256 * 1024
 # Room for the multipart boundaries and headers around the two files.
 MULTIPART_OVERHEAD_BYTES = 16 * 1024
-VERSION_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
+METRICS_PATH = "/api/metrics"
+MAX_METRICS_BYTES = 2048
 # Bytes 4 to 7 of every TensorFlow Lite file.
 TFLITE_MAGIC = b"TFL3"
 
@@ -45,6 +48,7 @@ def create_app(
     db_path: Path | None = None,
     token: str | None = None,
     max_model_bytes: int = MAX_MODEL_BYTES,
+    max_metric_rows: int = MAX_ROWS,
 ) -> FastAPI:
     if models_dir is None:
         models_dir = Path(os.environ.get("RADARSENSE_MODELS_DIR", "data/models/registry"))
@@ -53,14 +57,28 @@ def create_app(
     if token is None:
         token = os.environ.get("RADARSENSE_UPLOAD_TOKEN", "")
     registry = Registry(models_dir, db_path)
+    metrics_store = MetricsStore(db_path, max_metric_rows)
     max_request_bytes = max_model_bytes + MAX_CARD_BYTES + MULTIPART_OVERHEAD_BYTES
     app = FastAPI(title="RadarSense API")
+
+    async def guard_metrics(request: Request, call_next):
+        """No token, so only a small JSON body gets through. Requiring this type also stops a web page's form post."""
+        if request.headers.get("content-type", "").split(";")[0].strip().lower() != "application/json":
+            return JSONResponse({"detail": "send application/json"}, 415)
+        length = request.headers.get("content-length", "")
+        if not length.isdigit():
+            return JSONResponse({"detail": "the request must declare its length"}, 411)
+        if int(length) > MAX_METRICS_BYTES:
+            return JSONResponse({"detail": "the request is too large"}, 413)
+        return await call_next(request)
 
     @app.middleware("http")
     async def guard_uploads(request: Request, call_next):
         """Check the token and the size before the body is read. FastAPI reads the files before the endpoint runs."""
         if request.method != "POST":
             return await call_next(request)
+        if request.scope["path"] == METRICS_PATH:  # The only POST without a token. The routed path, compared exactly.
+            return await guard_metrics(request, call_next)
         if not token:
             return JSONResponse({"detail": "uploads are off: no upload token is set"}, 503)
         sent = request.headers.get("authorization", "")
@@ -86,6 +104,21 @@ def create_app(
     @app.get("/api/health")
     def health() -> dict:
         return {"status": "ok", "service": "api"}
+
+    @app.post(METRICS_PATH, status_code=201)
+    async def add_metrics(request: Request) -> dict:
+        # Parsed here and not by FastAPI, whose error reply repeats the input and cannot write NaN as JSON.
+        body = bytearray()
+        async for chunk in request.stream():  # Counted as it arrives: the declared length may be wrong.
+            body += chunk
+            if len(body) > MAX_METRICS_BYTES:
+                raise HTTPException(413, "the request is too large")
+        try:
+            metrics = Metrics.model_validate_json(bytes(body))
+        except ValidationError as e:
+            raise HTTPException(422, "not a valid metrics batch") from e
+        await run_in_threadpool(metrics_store.add, metrics)
+        return {"status": "stored"}
 
     @app.post("/api/models", status_code=201)
     def register_model(model: Annotated[UploadFile, File()], card: Annotated[UploadFile, File()]) -> dict:
