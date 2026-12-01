@@ -110,8 +110,6 @@ class StreamViewModel(
     private val settingsProvider: SettingsProvider = DefaultSettingsProvider,
     /** Where fired gestures are saved. */
     private val gestureLog: GestureLog = NoGestureLog,
-    /** Version of the model in use, saved with every fired gesture. Read on [logDispatcher]. */
-    private val modelVersion: () -> String = { "unknown" },
     /** Wall-clock time in milliseconds for the history. */
     private val wallClock: () -> Long = System::currentTimeMillis,
     private val logDispatcher: CoroutineDispatcher = Dispatchers.IO,
@@ -345,13 +343,13 @@ class StreamViewModel(
     }
 
     /** Saves a fired gesture without holding up inference. A history that cannot be written never stops the app. */
-    private fun saveToHistory(gesture: Int, confidence: Float, latencyMs: Double, label: Int) {
+    private fun saveToHistory(gesture: Int, confidence: Float, latencyMs: Double, label: Int, modelVersion: String) {
         val timeMs = wallClock()
         val expected = if (label == Frame.UNKNOWN_LABEL) "unknown" else ModelClasses.name(label)
         viewModelScope.launch(logDispatcher) {
             try {
                 gestureLog.add(
-                    GestureRecord(timeMs, ModelClasses.name(gesture), confidence, latencyMs, modelVersion(), expected),
+                    GestureRecord(timeMs, ModelClasses.name(gesture), confidence, latencyMs, modelVersion, expected),
                 )
             } catch (e: CancellationException) {
                 throw e
@@ -394,7 +392,7 @@ class StreamViewModel(
                 // having been delivered. tryEmit cannot fail with a 64-event buffer unless the collector is stuck.
                 if (firedClass != null) {
                     _fires.tryEmit(firedClass)
-                    saveToHistory(firedClass, prediction.confidence, latencyMs!!, label)
+                    saveToHistory(firedClass, prediction.confidence, latencyMs!!, label, classifier.modelVersion)
                 }
                 _state.update {
                     it.copy(

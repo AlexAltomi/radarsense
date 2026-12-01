@@ -103,6 +103,16 @@ The API keeps the exported models, so that the app can later download a newer on
    .venv\Scripts\python.exe training/register_model.py --dir data/models/cnn-v1-e12
    ```
 
+3. To try the update in the app, register the float16 file of the same checkpoint as a second version, then tap
+   "Check for model update" on the Settings screen. The app uses the new model from the next stream.
+   ```
+   .venv\Scripts\python.exe training/register_model.py --dir data/models/cnn-v1-e12 --variant fp16
+   ```
+   It is the same trained model in a smaller file, not a better one.
+
+The app expects the API at `http://10.0.2.2:8080`. It switches models only if the classes in the card match, the size
+and SHA-256 match the download and the model loads.
+
 `GET /api/models/latest` describes the model that was registered last, and `GET /api/models/<version>/file`
 downloads it. Model files go to `data/models/registry` and the database to `data/db/api.db`
 (`RADARSENSE_MODELS_DIR` and `RADARSENSE_DB_PATH` change this).

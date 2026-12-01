@@ -35,6 +35,7 @@ fun SettingsScreen(
     onCooldownChange: (String) -> Unit,
     onSave: () -> Unit,
     onReset: () -> Unit,
+    onCheckForUpdate: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -100,6 +101,10 @@ fun SettingsScreen(
             }
             is ModelCardResult.Unreadable -> Text(card.message)
         }
+        OutlinedButton(onClick = onCheckForUpdate, enabled = !state.checkingForUpdate) {
+            Text("Check for model update")
+        }
+        state.updateMessage?.let { Text(it) }
 
         HorizontalDivider()
         Text("About", style = MaterialTheme.typography.titleMedium)

@@ -9,13 +9,16 @@ import java.nio.ByteOrder
 import org.tensorflow.lite.Interpreter
 
 /**
- * Runs the cnn-v1-e12 float32 model with LiteRT on the CPU.
+ * Runs a gesture model (cnn-v1) with LiteRT on the CPU.
  *
  * The model takes one window of shape [1, 32, 3, 32, 32] (float32) and returns 6 logits. The constructor checks both
  * shapes, so a wrong model file fails when the app starts and not with wrong predictions later. The input and output
  * buffers are made once and reused, so [classify] allocates only the returned [Prediction].
  */
-class LiteRtGestureClassifier(model: ByteBuffer) : GestureClassifier {
+class LiteRtGestureClassifier(
+    model: ByteBuffer,
+    override val modelVersion: String = "unknown",
+) : GestureClassifier {
     private val interpreter = Interpreter(model, Interpreter.Options().setNumThreads(NUM_THREADS))
     private val input: ByteBuffer = ByteBuffer.allocateDirect(WindowDecoder.OUTPUT_SIZE * Float.SIZE_BYTES)
         .order(ByteOrder.nativeOrder())
@@ -55,11 +58,14 @@ class LiteRtGestureClassifier(model: ByteBuffer) : GestureClassifier {
         private val OUTPUT_SHAPE = listOf(1, GestureClassifier.NUM_CLASSES)
 
         /** Loads the model that is packed in the app's assets. */
-        fun fromAssets(context: Context, asset: String = MODEL_ASSET): LiteRtGestureClassifier {
-            val bytes = context.assets.open(asset).use { it.readBytes() }
+        fun fromAssets(context: Context, asset: String = MODEL_ASSET): LiteRtGestureClassifier =
+            fromBytes(context.assets.open(asset).use { it.readBytes() })
+
+        /** Loads a model that is already in memory, for example a downloaded one. */
+        fun fromBytes(bytes: ByteArray, modelVersion: String = "unknown"): LiteRtGestureClassifier {
             val buffer = ByteBuffer.allocateDirect(bytes.size).order(ByteOrder.nativeOrder())
             buffer.put(bytes).rewind()
-            return LiteRtGestureClassifier(buffer)
+            return LiteRtGestureClassifier(buffer, modelVersion)
         }
     }
 }

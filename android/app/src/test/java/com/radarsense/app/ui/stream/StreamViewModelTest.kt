@@ -62,6 +62,7 @@ class StreamViewModelTest {
         @Volatile var closed = false
         @Volatile var gate: CountDownLatch? = null // when set, classify() waits for it
         val entered = CountDownLatch(1)
+        override val modelVersion = "test-model"
         @Volatile var atEntry: FloatArray? = null // copy of the input when classify() started
         @Volatile var atExit: FloatArray? = null // copy of the input just before classify() returned
 
@@ -159,7 +160,6 @@ class StreamViewModelTest {
             inferenceDispatcher = inferenceExecutor.asCoroutineDispatcher(),
             settingsProvider = settingsProvider,
             gestureLog = gestureLog,
-            modelVersion = { "test-model" },
             wallClock = { 1_234L },
             logDispatcher = Dispatchers.Unconfined,
         )
