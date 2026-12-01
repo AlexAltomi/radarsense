@@ -29,10 +29,16 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.radarsense.app.data.history.GestureDatabase
 import com.radarsense.app.data.history.RoomGestureLog
 import com.radarsense.app.data.ml.LiteRtGestureClassifier
+import com.radarsense.app.data.model.FileModelStore
+import com.radarsense.app.data.net.ModelApi
 import com.radarsense.app.data.settings.SettingsStore
 import com.radarsense.app.data.settings.settingsDataStore
 import com.radarsense.app.domain.ModelCardParser
 import com.radarsense.app.domain.ModelCardResult
+import com.radarsense.app.domain.ModelFiles
+import com.radarsense.app.domain.ModelUpdater
+import com.radarsense.app.domain.WindowDecoder
+import java.io.File
 import com.radarsense.app.ui.history.HistoryScreen
 import com.radarsense.app.ui.history.HistoryViewModel
 import com.radarsense.app.ui.actions.ActionsScreen
@@ -48,11 +54,18 @@ class MainActivity : ComponentActivity() {
 
     private val gestureLog by lazy { RoomGestureLog(GestureDatabase.get(applicationContext).events()) }
 
-    private fun readModelCard(): String = assets.open("model_card.json").bufferedReader().use { it.readText() }
+    private val modelStore by lazy { FileModelStore(File(applicationContext.filesDir, "models")) }
 
-    private val modelVersion by lazy {
-        (ModelCardParser.parse(readModelCard()) as? ModelCardResult.Ok)?.info?.version ?: "unknown"
+    /** The model that the app was installed with. */
+    private fun bundledModel(): ModelFiles {
+        val card = assets.open("model_card.json").bufferedReader().use { it.readText() }
+        val version = (ModelCardParser.parse(card) as? ModelCardResult.Ok)?.info?.version ?: "unknown"
+        val bytes = assets.open(LiteRtGestureClassifier.MODEL_ASSET).use { it.readBytes() }
+        return ModelFiles(version, bytes, card)
     }
+
+    /** The downloaded model if there is one, else the installed one. Reads files: not for the main thread. */
+    private fun modelInUse(): ModelFiles = modelStore.active() ?: bundledModel()
 
     private val historyViewModel: HistoryViewModel by viewModels {
         viewModelFactory {
@@ -65,10 +78,12 @@ class MainActivity : ComponentActivity() {
             initializer {
                 // The model is loaded later, on the inference thread, when a stream starts.
                 StreamViewModel(
-                    classifierProvider = { LiteRtGestureClassifier.fromAssets(applicationContext) },
+                    classifierProvider = {
+                        val model = modelInUse()
+                        LiteRtGestureClassifier.fromBytes(model.bytes, model.version)
+                    },
                     settingsProvider = settingsStore,
                     gestureLog = gestureLog,
-                    modelVersion = { modelVersion },
                 )
             }
         }
@@ -79,7 +94,18 @@ class MainActivity : ComponentActivity() {
             initializer {
                 SettingsViewModel(
                     store = settingsStore,
-                    readModelCard = ::readModelCard,
+                    readModelCard = { modelInUse().cardJson },
+                    updater = ModelUpdater(
+                        remote = ModelApi(),
+                        store = modelStore,
+                        current = ::modelInUse,
+                        loadCheck = { bytes ->
+                            LiteRtGestureClassifier.fromBytes(bytes).use {
+                                val prediction = it.classify(FloatArray(WindowDecoder.OUTPUT_SIZE))
+                                require(prediction.confidence.isFinite()) { "The model gives no usable result." }
+                            }
+                        },
+                    ),
                 )
             }
         }
@@ -153,6 +179,7 @@ private fun RadarSenseApp(
                     onCooldownChange = settingsViewModel::onCooldownChange,
                     onSave = settingsViewModel::save,
                     onReset = settingsViewModel::resetToDefaults,
+                    onCheckForUpdate = settingsViewModel::checkForUpdate,
                 )
             }
         }

@@ -8,7 +8,7 @@ data class ModelCardInfo(
     val name: String,
     val version: String,
     val classes: List<String>,
-    /** Macro-F1 of the float32 model (the one in the app) on the validation users. */
+    /** Macro-F1 on the validation users of the file the card describes: fp32, unless the card names a variant. */
     val validationMacroF1: Double,
 )
 
@@ -31,7 +31,7 @@ object ModelCardParser {
             val classesJson = root.getJSONArray("classes")
             val classes = List(classesJson.length()) { classesJson.getString(it) }
             if (classes.isEmpty()) return ModelCardResult.Unreadable("The model card has an empty class list.")
-            val f1 = root.getJSONObject("validation").getJSONObject("models").getJSONObject("fp32")
+            val f1 = root.getJSONObject("validation").getJSONObject("models").getJSONObject(root.optString("variant", "fp32"))
                 .getDouble("macro_f1")
             ModelCardResult.Ok(ModelCardInfo(root.getString("model"), root.getString("version"), classes, f1))
         } catch (e: JSONException) {

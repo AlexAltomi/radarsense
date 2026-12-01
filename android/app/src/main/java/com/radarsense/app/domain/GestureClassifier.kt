@@ -25,6 +25,9 @@ class Prediction(
  * the main thread. Not thread-safe: one caller at a time.
  */
 interface GestureClassifier : AutoCloseable {
+    /** Version of the model that this classifier runs. */
+    val modelVersion: String get() = "unknown"
+
     /**
      * [window] is the output of [WindowDecoder.decode]: [WindowDecoder.OUTPUT_SIZE] floats in
      * (frame, channel, range, Doppler) order. It is read, not kept, so the caller may reuse the array afterwards.

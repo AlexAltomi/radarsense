@@ -6,10 +6,13 @@ import com.radarsense.app.data.settings.SettingsStore
 import com.radarsense.app.domain.AppSettings
 import com.radarsense.app.domain.ModelCardParser
 import com.radarsense.app.domain.ModelCardResult
+import com.radarsense.app.domain.ModelUpdater
+import com.radarsense.app.domain.UpdateResult
 import com.radarsense.app.domain.ParsedSettings
 import com.radarsense.app.domain.SettingsField
 import com.radarsense.app.domain.SettingsValidation
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -27,6 +30,9 @@ data class SettingsUiState(
     /** Shown after a save or a reset, or when saving failed. Null when there is nothing to say. */
     val message: String? = null,
     val modelCard: ModelCardResult = ModelCardResult.Unreadable("Reading the model card..."),
+    val checkingForUpdate: Boolean = false,
+    /** What the last "Check for model update" did. Null before the first one. */
+    val updateMessage: String? = null,
 )
 
 /**
@@ -36,8 +42,10 @@ data class SettingsUiState(
  */
 class SettingsViewModel(
     private val store: SettingsStore,
-    /** Gives the text of model_card.json. May throw if the file cannot be read. Called off the main thread. */
+    /** Gives the card of the model in use. May throw if it cannot be read. Called off the main thread. */
     private val readModelCard: () -> String,
+    private val updater: ModelUpdater? = null,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : ViewModel() {
     private val _state = MutableStateFlow(SettingsUiState())
     val state: StateFlow<SettingsUiState> = _state.asStateFlow()
@@ -45,16 +53,37 @@ class SettingsViewModel(
     init {
         viewModelScope.launch {
             showStored(store.current())
-            val card = withContext(Dispatchers.IO) {
-                try {
-                    ModelCardParser.parse(readModelCard())
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    ModelCardResult.Unreadable("The model card could not be read.")
-                }
+            showModelCard()
+        }
+    }
+
+    private suspend fun showModelCard() {
+        val card = withContext(ioDispatcher) {
+            try {
+                ModelCardParser.parse(readModelCard())
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                ModelCardResult.Unreadable("The model card could not be read.")
             }
-            _state.update { it.copy(modelCard = card) }
+        }
+        _state.update { it.copy(modelCard = card) }
+    }
+
+    /** Asks the server for a newer model. A second tap while it runs does nothing. */
+    fun checkForUpdate() {
+        val updater = updater ?: return
+        if (_state.value.checkingForUpdate) return
+        _state.update { it.copy(checkingForUpdate = true, updateMessage = "Checking...") }
+        viewModelScope.launch {
+            val message = when (val result = withContext(ioDispatcher) { updater.update() }) {
+                is UpdateResult.Updated -> "Downloaded ${result.version}. It is used from the next stream."
+                is UpdateResult.UpToDate -> "${result.version} is already the newest model."
+                UpdateResult.NoModelOnServer -> "The server has no model yet."
+                is UpdateResult.Failed -> "Not updated, the old model stays. ${result.reason}"
+            }
+            showModelCard()
+            _state.update { it.copy(checkingForUpdate = false, updateMessage = message) }
         }
     }
 

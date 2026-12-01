@@ -48,6 +48,17 @@ class ModelCardParserTest {
     }
 
     @Test
+    fun aVariantCardShowsTheScoreOfItsOwnFile() {
+        val fp16 = valid
+            .replace("\"version\": \"cnn-v1-e12\",", "\"version\": \"cnn-v1-e12-fp16\", \"variant\": \"fp16\",")
+            .replace("{ \"fp32\": { \"macro_f1\": 0.93 } }", "{ \"fp32\": { \"macro_f1\": 0.93 }, \"fp16\": { \"macro_f1\": 0.92 } }")
+
+        val info = (ModelCardParser.parse(fp16) as ModelCardResult.Ok).info
+
+        assertEquals(0.92, info.validationMacroF1, 1e-9)
+    }
+
+    @Test
     fun anEmptyClassListIsUnreadable() {
         val empty = valid.replace("[\"none\", \"label1\", \"label2\"]", "[]")
         assertTrue(ModelCardParser.parse(empty) is ModelCardResult.Unreadable)

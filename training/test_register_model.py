@@ -29,6 +29,25 @@ def test_register_uploads_the_model_and_its_card(client, tmp_path):
     assert client.get("/api/models/v1/file").content == MODEL
 
 
+def test_a_variant_gets_its_own_file_name_and_card(client, tmp_path):
+    folder = export_dir(tmp_path)
+    card = {"version": "v1", "validation": {"models": {"fp32": {}, "fp16": {}}}}
+    (folder / "model_card.json").write_text(json.dumps(card), encoding="utf-8")
+    (folder / "model_fp16.tflite").write_bytes(MODEL + b"16")
+
+    result = register(client, folder, "t", variant="fp16")
+
+    assert result["version"] == "v1-fp16"
+    assert result["card"]["variant"] == "fp16"
+    assert client.get("/api/models/v1-fp16/file").content == MODEL + b"16"
+    assert json.loads((folder / "model_card.json").read_text(encoding="utf-8")) == card
+
+
+def test_a_variant_without_results_in_the_card_is_not_registered(client, tmp_path):
+    with pytest.raises(RegisterError, match="fp16"):
+        register(client, export_dir(tmp_path), "t", variant="fp16")
+
+
 def test_register_reports_why_the_server_refused(client, tmp_path):
     with pytest.raises(RegisterError, match="401"):
         register(client, export_dir(tmp_path), "wrong")
