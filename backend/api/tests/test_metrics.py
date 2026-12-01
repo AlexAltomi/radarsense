@@ -148,3 +148,36 @@ def test_only_the_newest_rows_are_kept(tmp_path):
         assert client.post("/api/metrics", json=GOOD | {"n_predictions": 100 + n}).status_code == 201
 
     assert [row["n_predictions"] for row in rows(tmp_path)] == [103, 104, 105]
+
+
+def test_the_summary_of_an_empty_database_is_empty(client):
+    assert client.get("/api/metrics/summary").json() == {"batches": [], "totals": []}
+
+
+def test_the_summary_has_batches_oldest_first_without_the_device_and_totals_per_version(client):
+    client.post("/api/metrics", json=GOOD | {"n_predictions": 100, "n_gestures": 2, "latency_p50_ms": 30})
+    client.post("/api/metrics", json=GOOD | {"n_predictions": 50, "n_gestures": 1})
+    client.post("/api/metrics", json=GOOD | {"model_version": "other", "n_predictions": 7, "n_gestures": 0})
+
+    summary = client.get("/api/metrics/summary").json()
+
+    assert [b["n_predictions"] for b in summary["batches"]] == [100, 50, 7]
+    assert set(summary["batches"][0]) == {
+        "received_at", "model_version", "latency_p50_ms", "latency_p95_ms", "n_predictions", "n_gestures",
+    }
+    assert summary["batches"][0]["latency_p50_ms"] == 30
+    assert summary["totals"] == [
+        {"model_version": "cnn-v1-e12-fp16", "batches": 2, "windows": 150, "fires": 3},
+        {"model_version": "other", "batches": 1, "windows": 7, "fires": 0},
+    ]
+
+
+def test_the_summary_returns_only_the_newest_batches_but_totals_count_all(tmp_path):
+    client = make_client(tmp_path, summary_limit=2)
+    for n in range(1, 5):
+        client.post("/api/metrics", json=GOOD | {"n_predictions": 100 + n})
+
+    summary = client.get("/api/metrics/summary").json()
+
+    assert [b["n_predictions"] for b in summary["batches"]] == [103, 104]
+    assert summary["totals"][0]["batches"] == 4

@@ -17,7 +17,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import ValidationError
 
-from app.metrics import MAX_ROWS, Metrics, MetricsStore
+from app.metrics import MAX_ROWS, SUMMARY_BATCHES, Metrics, MetricsStore
 from app.registry import VERSION_PATTERN, DuplicateVersion, Registry
 
 MAX_MODEL_BYTES = 20 * 1024 * 1024
@@ -28,6 +28,14 @@ METRICS_PATH = "/api/metrics"
 MAX_METRICS_BYTES = 2048
 # Bytes 4 to 7 of every TensorFlow Lite file.
 TFLITE_MAGIC = b"TFL3"
+STATIC_DIR = Path(__file__).parent / "static"
+# The only files of the dashboard. Looked up by name, so no part of a request becomes a path.
+DASHBOARD_FILES = {"chart.umd.js": "text/javascript", "dashboard.js": "text/javascript", "dashboard.css": "text/css"}
+DASHBOARD_HEADERS = {
+    "Content-Security-Policy": "default-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+}
 
 
 def parse_card(raw: bytes) -> dict:
@@ -49,6 +57,7 @@ def create_app(
     token: str | None = None,
     max_model_bytes: int = MAX_MODEL_BYTES,
     max_metric_rows: int = MAX_ROWS,
+    summary_limit: int = SUMMARY_BATCHES,
 ) -> FastAPI:
     if models_dir is None:
         models_dir = Path(os.environ.get("RADARSENSE_MODELS_DIR", "data/models/registry"))
@@ -101,9 +110,24 @@ def create_app(
             "card": json.loads(row["card_json"]),
         }
 
+    @app.get("/dashboard")
+    def dashboard_page() -> FileResponse:
+        return FileResponse(STATIC_DIR / "dashboard.html", media_type="text/html", headers=DASHBOARD_HEADERS)
+
+    @app.get("/dashboard/{name}")
+    def dashboard_file(name: str) -> FileResponse:
+        media_type = DASHBOARD_FILES.get(name)
+        if media_type is None:
+            raise HTTPException(404, "no such file")
+        return FileResponse(STATIC_DIR / name, media_type=media_type, headers=DASHBOARD_HEADERS)
+
     @app.get("/api/health")
     def health() -> dict:
         return {"status": "ok", "service": "api"}
+
+    @app.get("/api/metrics/summary")
+    def metrics_summary() -> dict:
+        return metrics_store.summary(summary_limit)
 
     @app.post(METRICS_PATH, status_code=201)
     async def add_metrics(request: Request) -> dict:
@@ -136,6 +160,10 @@ def create_app(
         except DuplicateVersion as e:
             raise HTTPException(409, f"version {parsed['version']} is already registered") from e
         return describe(row)
+
+    @app.get("/api/models")
+    def list_models() -> list[dict]:
+        return [describe(row) for row in registry.all()]
 
     @app.get("/api/models/latest")
     def latest_model() -> dict:

@@ -1,0 +1,10 @@
+body { font-family: system-ui, sans-serif; margin: 2rem auto; max-width: 60rem; padding: 0 1rem; color: #1b1b1f; }
+h1 { margin-bottom: 0.25rem; }
+section { margin-top: 2rem; }
+table { border-collapse: collapse; margin-top: 0.5rem; }
+th, td { border: 1px solid #c9c9d1; padding: 0.35rem 0.7rem; text-align: right; }
+th:first-child, td:first-child { text-align: left; }
+#matrix td, #matrix th { text-align: center; min-width: 4.5rem; }
+#matrix .corner { text-align: left; }
+.chart { position: relative; height: 20rem; margin-top: 0.5rem; }
+#status.error { color: #b00020; font-weight: bold; }

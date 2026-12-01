@@ -13,6 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from app.registry import VERSION_PATTERN
 
 MAX_ROWS = 10_000
+SUMMARY_BATCHES = 200
 MAX_LATENCY_MS = 60_000
 MAX_PREDICTIONS = 100_000
 
@@ -53,6 +54,24 @@ class MetricsStore:
     def __init__(self, db_path: Path, max_rows: int = MAX_ROWS):
         self.db_path = Path(db_path)
         self.max_rows = max_rows
+
+    def summary(self, limit: int = SUMMARY_BATCHES) -> dict:
+        """The newest `limit` batches, oldest first and without the device, and the totals of all batches per version."""
+        if not self.db_path.is_file():
+            return {"batches": [], "totals": []}
+        with closing(sqlite3.connect(self.db_path)) as db:
+            db.row_factory = sqlite3.Row
+            db.execute(SCHEMA)
+            batches = db.execute(
+                "SELECT received_at, model_version, latency_p50_ms, latency_p95_ms, n_predictions, n_gestures "
+                "FROM metrics ORDER BY id DESC LIMIT ?",
+                (limit,),
+            ).fetchall()
+            totals = db.execute(
+                "SELECT model_version, COUNT(*) AS batches, SUM(n_predictions) AS windows, SUM(n_gestures) AS fires "
+                "FROM metrics GROUP BY model_version ORDER BY MIN(id)"
+            ).fetchall()
+        return {"batches": [dict(row) for row in reversed(batches)], "totals": [dict(row) for row in totals]}
 
     def add(self, m: Metrics) -> None:
         self.db_path.parent.mkdir(parents=True, exist_ok=True)

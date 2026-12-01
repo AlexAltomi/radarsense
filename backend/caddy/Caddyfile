@@ -8,6 +8,9 @@
 	handle /ws/* {
 		reverse_proxy replay:8001
 	}
+	handle /dashboard* {
+		reverse_proxy api:8002
+	}
 	handle /api/* {
 		reverse_proxy api:8002
 	}

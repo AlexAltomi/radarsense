@@ -173,3 +173,19 @@ To read the newest rows from the Docker stack, after the first batch has arrived
 docker compose exec api python -c "import sqlite3; [print(r) for r in sqlite3.connect('/data/db/api.db').execute('SELECT * FROM metrics ORDER BY id DESC LIMIT 10')]"
 ```
 
+## Dashboard
+
+With the Docker stack running, open <http://127.0.0.1:8080/dashboard> in a browser on this computer. It shows the
+registered model versions, the confusion matrix of the chosen version and the latency of the batches the app sent.
+Reload to refresh. The matrix comes from the model card and is for the validation users only; a card made before
+`training/add_confusion.py` has none and says so. The page reads `GET /api/models` and `GET /api/metrics/summary`
+(no token, no device names). Chart.js 4.6.2 (MIT) is kept in `backend/api/app/static`, so the page needs no internet.
+
+To add the matrix to the card of an exported model that has none (validation users only, the model files are not
+touched), then register it as a new version:
+
+```
+$env:PYTHONPATH = "dsp;backend\replay;training"
+.venv\Scripts\python.exe training\add_confusion.py --dir data\models\cnn-v1-e12
+```
+

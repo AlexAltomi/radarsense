@@ -118,3 +118,17 @@ def test_an_upload_without_a_declared_length_is_refused(client):
 
 def test_an_unknown_version_has_no_file(client):
     assert client.get("/api/models/nothing/file").status_code == 404
+
+
+def test_empty_registry_lists_nothing(client):
+    assert client.get("/api/models").json() == []
+
+
+def test_the_list_has_the_newest_first_and_the_fields_of_latest(client):
+    upload(client, "cnn-v1-e12")
+    upload(client, "cnn-v1-e13", model=MODEL + b"x")
+
+    listed = client.get("/api/models").json()
+
+    assert [m["version"] for m in listed] == ["cnn-v1-e13", "cnn-v1-e12"]
+    assert listed[0] == client.get("/api/models/latest").json()
