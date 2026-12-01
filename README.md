@@ -197,7 +197,7 @@ dataset. Three jobs run side by side:
 - `python`: `ruff check .` and the whole `pytest` suite, with the CPU build of PyTorch (`requirements-ci.txt`).
 - `docker`: builds the replay and API images, starts the API and waits until it reports healthy.
 - `android`: unit tests and `assembleDebug`. The debug APK and the lint report are kept on the run page as downloads.
-  Lint runs but does not fail the job yet.
+  A lint error fails the job; lint warnings do not.
 
 The same checks on this computer (the Android steps need `JAVA_HOME` set to the Android Studio JDK):
 
