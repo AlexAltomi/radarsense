@@ -189,3 +189,25 @@ $env:PYTHONPATH = "dsp;backend\replay;training"
 .venv\Scripts\python.exe training\add_confusion.py --dir data\models\cnn-v1-e12
 ```
 
+## Continuous integration
+
+Every pull request and every push to `main` runs `.github/workflows/ci.yml` on GitHub. It needs no secrets and no
+dataset. Three jobs run side by side:
+
+- `python`: `ruff check .` and the whole `pytest` suite, with the CPU build of PyTorch (`requirements-ci.txt`).
+- `docker`: builds the replay and API images, starts the API and waits until it reports healthy.
+- `android`: unit tests and `assembleDebug`. The debug APK and the lint report are kept on the run page as downloads.
+  Lint runs but does not fail the job yet.
+
+The same checks on this computer (the Android steps need `JAVA_HOME` set to the Android Studio JDK):
+
+```
+.venv\Scripts\python.exe -m ruff check .
+.venv\Scripts\python.exe -m pytest -q
+docker compose build
+cd android; .\gradlew.bat testDebugUnitTest assembleDebug lintDebug
+```
+
+`tests/test_ci_workflow.py` pins the safety rules of the workflow (read-only token, no secrets, no
+`pull_request_target`, a failing unit test fails the job).
+
