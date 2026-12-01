@@ -7,8 +7,11 @@ import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import com.radarsense.app.domain.Action
+import com.radarsense.app.domain.ActionDispatcher
 import com.radarsense.app.domain.AppSettings
 import com.radarsense.app.domain.Check
+import com.radarsense.app.domain.ModelClasses
 import com.radarsense.app.domain.SettingsField
 import com.radarsense.app.domain.SettingsProvider
 import com.radarsense.app.domain.SettingsValidation
@@ -33,7 +36,7 @@ class SettingsStore(private val dataStore: DataStore<Preferences>) : SettingsPro
 
     override suspend fun current(): AppSettings = settings.first()
 
-    /** Stores all three settings, or none of them: if any value is bad, nothing is written and the errors come back. */
+    /** Stores all the settings, or none of them: if any value is bad, nothing is written and the errors come back. */
     suspend fun save(new: AppSettings): Map<SettingsField, String> {
         val errors = SettingsValidation.errors(new)
         if (errors.isNotEmpty()) return errors
@@ -41,6 +44,9 @@ class SettingsStore(private val dataStore: DataStore<Preferences>) : SettingsPro
             prefs[URL_KEY] = new.serverUrl.trim()
             prefs[THRESHOLD_KEY] = new.confidenceThreshold
             prefs[COOLDOWN_KEY] = new.cooldownMs
+            for (gesture in ModelClasses.GESTURES) {
+                prefs[actionKey(gesture)] = new.actionMapping[gesture]?.name ?: NO_ACTION
+            }
         }
         return emptyMap()
     }
@@ -65,12 +71,28 @@ class SettingsStore(private val dataStore: DataStore<Preferences>) : SettingsPro
             serverUrl = url ?: defaults.serverUrl,
             confidenceThreshold = threshold ?: defaults.confidenceThreshold,
             cooldownMs = cooldown ?: defaults.cooldownMs,
+            actionMapping = readMapping(prefs),
         )
+    }
+
+    /** A gesture with no stored value, or an unknown one, keeps its default action. */
+    private fun readMapping(prefs: Preferences): Map<String, Action> = buildMap {
+        for (gesture in ModelClasses.GESTURES) {
+            val stored = prefs[actionKey(gesture)]
+            if (stored == NO_ACTION) continue
+            val action = Action.entries.firstOrNull { it.name == stored } ?: ActionDispatcher.DEFAULT_MAPPING[gesture]
+            if (action != null) put(gesture, action)
+        }
     }
 
     private companion object {
         val URL_KEY = stringPreferencesKey("server_url")
         val THRESHOLD_KEY = floatPreferencesKey("confidence_threshold")
         val COOLDOWN_KEY = intPreferencesKey("cooldown_ms")
+
+        /** Stored for a gesture that the user set to do nothing. */
+        const val NO_ACTION = "nothing"
+
+        fun actionKey(gesture: String) = stringPreferencesKey("action_$gesture")
     }
 }

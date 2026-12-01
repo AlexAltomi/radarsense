@@ -8,6 +8,9 @@ package com.radarsense.app.domain
 object ModelClasses {
     val NAMES: List<String> = listOf("none", "label1", "label2", "label3", "label6", "label7")
 
+    /** The classes that are gestures: all but "none". */
+    val GESTURES: List<String> = NAMES.drop(1)
+
     /** The name of class [index], or "class N" when the index is outside the list. */
     fun name(index: Int): String = NAMES.getOrNull(index) ?: "class $index"
 }

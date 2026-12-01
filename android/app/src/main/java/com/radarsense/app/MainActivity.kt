@@ -177,6 +177,7 @@ private fun RadarSenseApp(
                     onServerUrlChange = settingsViewModel::onServerUrlChange,
                     onThresholdChange = settingsViewModel::onThresholdChange,
                     onCooldownChange = settingsViewModel::onCooldownChange,
+                    onActionChange = settingsViewModel::onActionChange,
                     onSave = settingsViewModel::save,
                     onReset = settingsViewModel::resetToDefaults,
                     onCheckForUpdate = settingsViewModel::checkForUpdate,

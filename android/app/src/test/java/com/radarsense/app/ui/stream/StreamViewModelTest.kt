@@ -3,6 +3,7 @@ package com.radarsense.app.ui.stream
 import com.radarsense.app.data.net.FrameSource
 import com.radarsense.app.data.net.StartRequest
 import com.radarsense.app.data.net.StreamEvent
+import com.radarsense.app.domain.Action
 import com.radarsense.app.domain.AppSettings
 import com.radarsense.app.domain.Check
 import com.radarsense.app.domain.DefaultSettingsProvider
@@ -431,6 +432,28 @@ class StreamViewModelTest {
         sendWindow(baseNanos + 400_000_000L)
         sendWindow(baseNanos + 500_000_000L)
         assertEquals("the running stream still has the 600 ms cooldown", 1, state.fireCount)
+    }
+
+    @Test
+    fun theSavedMappingIsUsedFromTheNextStreamAndTheSlideIsKept() {
+        val nextSlide = 3 // "label3" = next slide in the default table
+        val fake = FakeSettings(AppSettings())
+        settingsProvider = fake
+        startWith(prediction(nextSlide))
+        sendWindow(baseNanos)
+        sendWindow(baseNanos)
+        assertEquals(2, vm.actions.value.slide)
+
+        fake.settings = fake.settings.copy(actionMapping = mapOf("label3" to Action.PreviousSlide))
+        vm.start()
+        waitUntil("state reset") { state.windowsClassified == 0L && state.prediction == "-" }
+        framesSinceClear = 0
+        windowsDue = 0
+        assertEquals("a new stream does not reset the slides", 2, vm.actions.value.slide)
+        sendWindow(baseNanos)
+        sendWindow(baseNanos)
+        assertEquals(1, state.fireCount)
+        assertEquals("label3 now goes back", 1, vm.actions.value.slide)
     }
 
     @Test
