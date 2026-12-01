@@ -49,6 +49,11 @@ def test_a_batch_is_stored_without_a_token(client, tmp_path):
     assert row["received_at"]
 
 
+def test_whole_number_latencies_are_accepted(client):
+    # Android's JSON writer drops the ".0" of a whole number.
+    assert client.post("/api/metrics", json=GOOD | {"latency_p50_ms": 40, "latency_p95_ms": 71}).status_code == 201
+
+
 def test_stored_even_when_no_upload_token_is_set(tmp_path):
     assert make_client(tmp_path, token="").post("/api/metrics", json=GOOD).status_code == 201
 

@@ -156,3 +156,20 @@ downloads it. Model files go to `data/models/registry` and the database to `data
 Uploads need the token and are refused when none is set. The API listens on `127.0.0.1` only, which the emulator
 reaches as `10.0.2.2`. It uses plain HTTP and the models are not signed: the SHA-256 finds a damaged download, but
 it does not protect against someone who controls the server or the connection. Do not expose it to a network.
+
+## Metrics
+
+While it streams, the app sends one small batch to `POST /api/metrics` once 60 seconds have passed since the first
+window of the batch (checked when a window is classified), after 512 classified windows and when the stream ends or
+the app is closed: the device name, the model version, the median and 95th percentile latency, the number of
+classified windows and the number of fired gestures. Here latency runs from the arrival of a window's last frame to
+the classifier's result, for every window; the Live screen shows it only for the last fire, so the two differ. No
+token is needed, there is no retry (a batch is lost if the API is down) and only the newest 10000 rows are kept.
+These are operating figures, not the evaluation numbers of the report.
+
+To read the newest rows from the Docker stack, after the first batch has arrived (the table is created then):
+
+```
+docker compose exec api python -c "import sqlite3; [print(r) for r in sqlite3.connect('/data/db/api.db').execute('SELECT * FROM metrics ORDER BY id DESC LIMIT 10')]"
+```
+

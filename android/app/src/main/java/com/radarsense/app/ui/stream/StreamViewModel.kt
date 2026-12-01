@@ -21,6 +21,11 @@ import com.radarsense.app.domain.GestureClassifier
 import com.radarsense.app.domain.GestureDetector
 import com.radarsense.app.domain.GestureLog
 import com.radarsense.app.domain.GestureRecord
+import com.radarsense.app.domain.MetricsCollector
+import com.radarsense.app.domain.MetricsReport
+import com.radarsense.app.domain.MetricsSink
+import com.radarsense.app.domain.MetricsSummary
+import com.radarsense.app.domain.NoMetricsSink
 import com.radarsense.app.domain.NoGestureLog
 import com.radarsense.app.domain.ModelClasses
 import com.radarsense.app.domain.WindowDecoder
@@ -29,9 +34,11 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
@@ -114,6 +121,10 @@ class StreamViewModel(
     /** Wall-clock time in milliseconds for the history. */
     private val wallClock: () -> Long = System::currentTimeMillis,
     private val logDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    /** Where batches of latency and gesture counts go. Sent on [logDispatcher]. */
+    private val metrics: MetricsSink = NoMetricsSink,
+    /** Name of this device in the metrics. */
+    private val device: String = "unknown",
 ) : ViewModel() {
     private val _state = MutableStateFlow(StreamUiState())
     val state: StateFlow<StreamUiState> = _state.asStateFlow()
@@ -362,51 +373,77 @@ class StreamViewModel(
         }
     }
 
+    // Not viewModelScope: when the view model is cleared that scope is already cancelled, and the last batch,
+    // which is sent as the stream ends, would never be sent. A send is bounded by the sender's own timeout.
+    private val metricsScope = CoroutineScope(SupervisorJob() + logDispatcher)
+
+    /** Sends a batch without holding up inference. A batch that cannot be sent is lost. */
+    private fun sendMetrics(summary: MetricsSummary, modelVersion: String) {
+        metricsScope.launch {
+            try {
+                metrics.send(MetricsReport(device, modelVersion, summary))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // For example the API is not running. The stream does not depend on it.
+            }
+        }
+    }
+
     /** Inference. Takes windows one at a time, runs the classifier and feeds the detector. */
     private suspend fun runInference(settings: AppSettings) {
         // Threshold and cooldown come from the settings; the "2 in a row" rule is fixed in the detector.
         val detector = settings.newDetector()
         var appliedEpoch = clearEpoch.get()
         classifierProvider().use { classifier ->
-            for (windowReady in work) {
-                val epoch = windowEpoch
-                val receivedAt = windowReceivedAtNanos
-                val label = windowLabel
-                val prediction = try {
-                    classifier.classify(decoder.output) // probabilities, after softmax
-                } finally {
-                    busy.set(false) // the window is not read any more; the next one may be handed over
-                }
-                val now = clock()
+            val collector = MetricsCollector()
+            try {
+                for (windowReady in work) {
+                    val epoch = windowEpoch
+                    val receivedAt = windowReceivedAtNanos
+                    val label = windowLabel
+                    val prediction = try {
+                        classifier.classify(decoder.output) // probabilities, after softmax
+                    } finally {
+                        busy.set(false) // the window is not read any more; the next one may be handed over
+                    }
+                    val now = clock()
 
-                // The buffer was emptied since the last window: the detector forgets its old predictions.
-                val currentEpoch = clearEpoch.get()
-                if (currentEpoch != appliedEpoch) {
-                    detector.reset()
-                    appliedEpoch = currentEpoch
-                }
-                // The buffer was emptied while this window was in the classifier. Its frames belong to the old
-                // clip, so its result is thrown away and does not reach the detector.
-                if (epoch != currentEpoch) continue
+                    // The buffer was emptied since the last window: the detector forgets its old predictions.
+                    val currentEpoch = clearEpoch.get()
+                    if (currentEpoch != appliedEpoch) {
+                        detector.reset()
+                        appliedEpoch = currentEpoch
+                    }
+                    // The buffer was emptied while this window was in the classifier. Its frames belong to the old
+                    // clip, so its result is thrown away and does not reach the detector.
+                    if (epoch != currentEpoch) continue
 
-                val firedClass = detector.onPrediction(prediction.classIndex, prediction.confidence, now)
-                val latencyMs = if (firedClass != null) (clock() - receivedAt) / 1e6 else null
-                // Sent before the state is updated, so a reader that sees the new fire count can rely on the event
-                // having been delivered. tryEmit cannot fail with a 64-event buffer unless the collector is stuck.
-                if (firedClass != null) {
-                    _fires.tryEmit(firedClass)
-                    saveToHistory(firedClass, prediction.confidence, latencyMs!!, label, classifier.modelVersion)
+                    val firedClass = detector.onPrediction(prediction.classIndex, prediction.confidence, now)
+                    val latencyMs = if (firedClass != null) (clock() - receivedAt) / 1e6 else null
+                    // Every classified window counts. The Live screen's latency is only that of the last fire.
+                    collector.add((now - receivedAt) / 1e6, firedClass != null, now)
+                        ?.let { sendMetrics(it, classifier.modelVersion) }
+                    // Sent before the state is updated, so a reader that sees the new fire count can rely on the event
+                    // having been delivered. tryEmit cannot fail with a 64-event buffer unless the collector is stuck.
+                    if (firedClass != null) {
+                        _fires.tryEmit(firedClass)
+                        saveToHistory(firedClass, prediction.confidence, latencyMs!!, label, classifier.modelVersion)
+                    }
+                    _state.update {
+                        it.copy(
+                            prediction = ModelClasses.name(prediction.classIndex),
+                            confidence = prediction.confidence,
+                            windowsClassified = it.windowsClassified + 1,
+                            fired = if (firedClass != null) ModelClasses.name(firedClass) else it.fired,
+                            fireCount = if (firedClass != null) it.fireCount + 1 else it.fireCount,
+                            latencyMs = latencyMs ?: it.latencyMs,
+                        )
+                    }
                 }
-                _state.update {
-                    it.copy(
-                        prediction = ModelClasses.name(prediction.classIndex),
-                        confidence = prediction.confidence,
-                        windowsClassified = it.windowsClassified + 1,
-                        fired = if (firedClass != null) ModelClasses.name(firedClass) else it.fired,
-                        fireCount = if (firedClass != null) it.fireCount + 1 else it.fireCount,
-                        latencyMs = latencyMs ?: it.latencyMs,
-                    )
-                }
+            } finally {
+                // The stream has ended, usually by cancellation: send what is left.
+                collector.flush()?.let { sendMetrics(it, classifier.modelVersion) }
             }
         }
     }

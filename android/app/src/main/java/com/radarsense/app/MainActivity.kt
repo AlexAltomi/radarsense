@@ -1,5 +1,6 @@
 package com.radarsense.app
 
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -30,6 +31,7 @@ import com.radarsense.app.data.history.GestureDatabase
 import com.radarsense.app.data.history.RoomGestureLog
 import com.radarsense.app.data.ml.LiteRtGestureClassifier
 import com.radarsense.app.data.model.FileModelStore
+import com.radarsense.app.data.net.MetricsApi
 import com.radarsense.app.data.net.ModelApi
 import com.radarsense.app.data.settings.SettingsStore
 import com.radarsense.app.data.settings.settingsDataStore
@@ -38,6 +40,7 @@ import com.radarsense.app.domain.ModelCardResult
 import com.radarsense.app.domain.ModelFiles
 import com.radarsense.app.domain.ModelUpdater
 import com.radarsense.app.domain.WindowDecoder
+import com.radarsense.app.domain.deviceName
 import java.io.File
 import com.radarsense.app.ui.history.HistoryScreen
 import com.radarsense.app.ui.history.HistoryViewModel
@@ -84,6 +87,8 @@ class MainActivity : ComponentActivity() {
                     },
                     settingsProvider = settingsStore,
                     gestureLog = gestureLog,
+                    metrics = MetricsApi(),
+                    device = deviceName(Build.MANUFACTURER, Build.MODEL),
                 )
             }
         }
