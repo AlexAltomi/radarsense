@@ -145,6 +145,28 @@ def test_macro_f1_matches_baseline_evaluate():
     assert ec.macro_f1(only_some, only_some) == 1.0
 
 
+def test_confusion_matrix_has_true_classes_in_rows_and_matches_the_recall():
+    y = np.array([0, 0, 0, 1, 1, 2, 5])
+    pred = np.array([0, 0, 1, 1, 2, 2, 5])
+    cm = ec.confusion_matrix(y, pred)
+    assert len(cm) == 6 and all(len(row) == 6 for row in cm)
+    assert cm[0] == [2, 1, 0, 0, 0, 0]  # two of the three class-0 windows were right, one was called class 1
+    assert cm[1] == [0, 1, 1, 0, 0, 0]
+    assert cm[3] == [0] * 6  # a class that does not occur has an empty row
+    assert sum(map(sum, cm)) == len(y)
+    recall = ec.per_class_recall(y, pred)
+    for c in (0, 1, 2, 5):
+        assert cm[c][c] / sum(cm[c]) == pytest.approx(recall[c])
+
+
+def test_model_metrics_carries_the_confusion_matrix():
+    y = np.array([0, 1, 2, 3, 4, 5])
+    logits = np.eye(6)[[0, 1, 2, 3, 4, 4]]
+    m = ec.model_metrics(y, logits)
+    assert m["confusion"] == ec.confusion_matrix(y, logits.argmax(axis=1))
+    assert m["confusion"][5][4] == 1
+
+
 def test_agreement_and_int8_fallback_rule():
     a = np.eye(6)[[0, 1, 2, 3]]
     b = np.eye(6)[[0, 1, 2, 4]]

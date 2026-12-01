@@ -50,6 +50,11 @@ class Registry:
         with closing(self._connect()) as db:
             return db.execute("SELECT * FROM models ORDER BY id DESC LIMIT 1").fetchone()
 
+    def all(self) -> list[sqlite3.Row]:
+        """Every registered model, the one registered last first."""
+        with closing(self._connect()) as db:
+            return db.execute("SELECT * FROM models ORDER BY id DESC").fetchall()
+
     def file_of(self, row: sqlite3.Row) -> Path:
         return self.models_dir / row["path"]
 

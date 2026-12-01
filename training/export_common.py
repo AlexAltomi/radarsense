@@ -72,10 +72,20 @@ def accuracy(y: np.ndarray, pred: np.ndarray) -> float:
     return float((np.asarray(y) == np.asarray(pred)).mean())
 
 
-def macro_f1(y: np.ndarray, pred: np.ndarray) -> float:
-    """The macro-F1 over the classes that occur in y. It gives the same value as baseline.evaluate."""
+def confusion_array(y: np.ndarray, pred: np.ndarray) -> np.ndarray:
     cm = np.zeros((N_CLASSES, N_CLASSES), dtype=int)
     np.add.at(cm, (np.asarray(y), np.asarray(pred)), 1)
+    return cm
+
+
+def confusion_matrix(y: np.ndarray, pred: np.ndarray) -> list[list[int]]:
+    """Counts with the true class in the rows and the predicted class in the columns, in the order of CLASS_NAMES."""
+    return confusion_array(y, pred).tolist()
+
+
+def macro_f1(y: np.ndarray, pred: np.ndarray) -> float:
+    """The macro-F1 over the classes that occur in y. It gives the same value as baseline.evaluate."""
+    cm = confusion_array(y, pred)
     support, predicted, tp = cm.sum(axis=1), cm.sum(axis=0), np.diag(cm)
     return float(np.mean([2 * tp[c] / (support[c] + predicted[c]) for c in np.flatnonzero(support)]))
 
@@ -87,7 +97,12 @@ def per_class_recall(y: np.ndarray, pred: np.ndarray) -> list[float | None]:
 
 def model_metrics(y: np.ndarray, logits: np.ndarray) -> dict:
     pred = logits.argmax(axis=1)
-    return {"accuracy": accuracy(y, pred), "macro_f1": macro_f1(y, pred), "recall": per_class_recall(y, pred)}
+    return {
+        "accuracy": accuracy(y, pred),
+        "macro_f1": macro_f1(y, pred),
+        "recall": per_class_recall(y, pred),
+        "confusion": confusion_matrix(y, pred),
+    }
 
 
 def top1_agreement(a_logits: np.ndarray, b_logits: np.ndarray) -> float:

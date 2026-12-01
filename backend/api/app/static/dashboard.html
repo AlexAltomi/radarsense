@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>RadarSense dashboard</title>
+  <link rel="stylesheet" href="/dashboard/dashboard.css">
+</head>
+<body>
+  <h1>RadarSense dashboard</h1>
+  <p id="status" role="status">Loading...</p>
+
+  <section>
+    <h2>Model versions</h2>
+    <table id="models">
+      <thead><tr><th>Version</th><th>Size</th><th>Validation macro-F1</th><th>Registered</th></tr></thead>
+      <tbody></tbody>
+    </table>
+  </section>
+
+  <section>
+    <h2>Confusion matrix</h2>
+    <p>Validation users user3 and user5 only. This is not the final test.</p>
+    <label>Version <select id="version"></select></label>
+    <p id="matrix-note"></p>
+    <table id="matrix"></table>
+  </section>
+
+  <section>
+    <h2>Latency from the app</h2>
+    <p>
+      One point per batch the app sent: the median and the 95th percentile of that batch. This is not the percentile
+      over all windows, and it is not the figure of the report.
+    </p>
+    <div class="chart"><canvas id="latency" aria-label="Latency per batch"></canvas></div>
+    <table id="totals">
+      <thead><tr><th>Model version</th><th>Batches</th><th>Windows classified</th><th>Gestures fired</th></tr></thead>
+      <tbody></tbody>
+    </table>
+  </section>
+
+  <script src="/dashboard/chart.umd.js"></script>
+  <script src="/dashboard/dashboard.js"></script>
+</body>
+</html>
