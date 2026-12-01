@@ -87,3 +87,26 @@ The tests use small synthetic data and do not need the dataset. Pyright is insta
    shows channel 0 as a heatmap, the expected class from the frame header, and the measured frame rate (about 33 fps).
 
 The app unit tests run with `cd android` and `gradlew.bat testDebugUnitTest`.
+
+## Model registry
+The API keeps the exported models, so that the app can later download a newer one.
+
+1. Choose a long random upload token and start the API from the repository root in its own PowerShell terminal:
+   ```
+   $env:PYTHONPATH = "backend\api"
+   $env:RADARSENSE_UPLOAD_TOKEN = "<your token>"
+   .venv\Scripts\python.exe -m uvicorn app.main:app --port 8080
+   ```
+2. In a second terminal, with the same token set, register an exported model:
+   ```
+   $env:RADARSENSE_UPLOAD_TOKEN = "<your token>"
+   .venv\Scripts\python.exe training/register_model.py --dir data/models/cnn-v1-e12
+   ```
+
+`GET /api/models/latest` describes the model that was registered last, and `GET /api/models/<version>/file`
+downloads it. Model files go to `data/models/registry` and the database to `data/db/api.db`
+(`RADARSENSE_MODELS_DIR` and `RADARSENSE_DB_PATH` change this).
+
+Uploads need the token and are refused when none is set. The API listens on `127.0.0.1` only, which the emulator
+reaches as `10.0.2.2`. It uses plain HTTP and the models are not signed: the SHA-256 finds a damaged download, but
+it does not protect against someone who controls the server or the connection. Do not expose it to a network.
