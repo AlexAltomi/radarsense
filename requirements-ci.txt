@@ -1,0 +1,6 @@
+# Extra packages for the CI "python" job only: the CPU build of PyTorch (the CUDA pin in training/requirements.txt is
+# for the laptop) and TensorBoard. Install after requirements.txt.
+--index-url https://download.pytorch.org/whl/cpu
+--extra-index-url https://pypi.org/simple
+torch==2.11.0
+tensorboard==2.21.0
