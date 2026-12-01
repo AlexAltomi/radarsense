@@ -1,5 +1,6 @@
 package com.radarsense.app.ui.stream
 
+import androidx.lifecycle.viewModelScope
 import com.radarsense.app.data.net.FrameSource
 import com.radarsense.app.data.net.StartRequest
 import com.radarsense.app.data.net.StreamEvent
@@ -12,8 +13,13 @@ import com.radarsense.app.domain.SettingsProvider
 import com.radarsense.app.domain.GestureClassifier
 import com.radarsense.app.domain.GestureLog
 import com.radarsense.app.domain.GestureRecord
+import com.radarsense.app.domain.MetricsReport
+import com.radarsense.app.domain.MetricsSink
+import com.radarsense.app.domain.MetricsSummary
+import com.radarsense.app.domain.NoMetricsSink
 import com.radarsense.app.domain.NoGestureLog
 import com.radarsense.app.domain.Prediction
+import java.io.IOException
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
@@ -25,6 +31,7 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
@@ -109,6 +116,20 @@ class StreamViewModelTest {
         override suspend fun clear() = saved.clear()
     }
 
+    private var metrics: MetricsSink = NoMetricsSink
+
+    /** Set by a test that cancels the view model's scope, as clearing the view model does. */
+    private var viewModelCleared = false
+
+    /** Keeps the batches. With [broken] set, every send fails. */
+    private class FakeSink(private val broken: Boolean = false) : MetricsSink {
+        val reports = CopyOnWriteArrayList<MetricsReport>()
+        override suspend fun send(report: MetricsReport) {
+            reports.add(report)
+            if (broken) throw IOException("server is down")
+        }
+    }
+
     /** Settings held in memory. Tests change [settings] to show that a running stream does not notice. */
     private class FakeSettings(@Volatile var settings: AppSettings) : SettingsProvider {
         val savedUrls = CopyOnWriteArrayList<String>()
@@ -138,7 +159,7 @@ class StreamViewModelTest {
     fun tearDown() {
         try {
             if (::classifier.isInitialized) classifier.gate?.countDown()
-            if (::vm.isInitialized) {
+            if (::vm.isInitialized && !viewModelCleared) {
                 vm.stop()
                 // stop() works in the background. Wait until it is finished, so no coroutine of this test is still
                 // running when the next test replaces Dispatchers.Main.
@@ -163,6 +184,8 @@ class StreamViewModelTest {
             gestureLog = gestureLog,
             wallClock = { 1_234L },
             logDispatcher = Dispatchers.Unconfined,
+            metrics = metrics,
+            device = "test-device",
         )
         vm.start()
     }
@@ -537,6 +560,128 @@ class StreamViewModelTest {
         assertEquals(2, vm.actions.value.slide)
         sendWindow(baseNanos + 700_000_000L)
         assertEquals("still classifying", 3L, state.windowsClassified)
+    }
+
+    private fun stopAndWait() {
+        vm.stop()
+        waitUntil("the stream to stop") { vm.state.value.status == StreamStatus.Idle }
+    }
+
+    @Test
+    fun stoppingTheStreamSendsOneBatch() {
+        val sink = FakeSink()
+        metrics = sink
+        startWith(prediction(gestureA), prediction(gestureA))
+        // The two windows end with frames 31 and 35, so their results come 20 ms and 50 ms after the frame.
+        sendWindow(baseNanos + 31_000_000L + 20_000_000L)
+        sendWindow(baseNanos + 35_000_000L + 50_000_000L)
+        assertTrue("a batch is not sent for every window", sink.reports.isEmpty())
+
+        stopAndWait()
+
+        assertEquals(
+            listOf(MetricsReport("test-device", "test-model", MetricsSummary(20.0, 50.0, 2, 1))),
+            sink.reports.toList(),
+        )
+    }
+
+    @Test
+    fun noWindowNoBatch() {
+        val sink = FakeSink()
+        metrics = sink
+        startWith(prediction(none))
+        repeat(10) { send() }
+
+        stopAndWait()
+
+        assertTrue(sink.reports.isEmpty())
+    }
+
+    @Test
+    fun aBatchIsSentDuringTheStreamWhenTheIntervalHasPassed() {
+        val sink = FakeSink()
+        metrics = sink
+        startWith(prediction(gestureA))
+        sendWindow(baseNanos + 31_000_000L + 20_000_000L)
+        assertTrue(sink.reports.isEmpty())
+
+        sendWindow(baseNanos + 61_000_000_000L) // 60 s after the first window of the batch
+
+        waitUntil("the batch of the first minute") { sink.reports.size == 1 }
+        assertEquals(2, sink.reports[0].summary.predictions)
+        assertEquals("a new batch starts", 1, state.windowsClassified.toInt() - 1)
+        sendWindow(baseNanos + 61_100_000_000L)
+        stopAndWait()
+        assertEquals(listOf(2, 1), sink.reports.map { it.summary.predictions })
+    }
+
+    @Test
+    fun theBatchCountsMatchTheWindowsAndFiresOnTheScreen() {
+        val sink = FakeSink()
+        metrics = sink
+        startWith(prediction(gestureA), prediction(gestureA), prediction(none), prediction(gestureA))
+        repeat(4) { sendWindow(baseNanos + 100_000_000L * it) }
+
+        stopAndWait()
+
+        val summary = sink.reports.single().summary
+        assertEquals(state.windowsClassified.toInt(), summary.predictions)
+        assertEquals(state.fireCount, summary.gestures)
+    }
+
+    @Test
+    fun aWindowThrownAwayAfterAClipStartIsNotCounted() {
+        val sink = FakeSink()
+        metrics = sink
+        startWith(prediction(gestureA))
+        classifier.gate = CountDownLatch(1)
+        repeat(32) { send() } // the first window waits in the classifier
+        assertTrue(classifier.entered.await(5, TimeUnit.SECONDS))
+        send(clipStart = true) // the buffer is emptied: the window in the classifier belongs to the old clip
+        classifier.gate!!.countDown()
+        waitUntil("the window left the classifier") { classifier.atExit != null }
+        Thread.sleep(150) // time for the thrown-away result to be handled
+
+        stopAndWait()
+
+        assertEquals(0L, state.windowsClassified)
+        assertTrue(sink.reports.isEmpty())
+    }
+
+    @Test
+    fun aFailingSinkDoesNotStopClassification() {
+        val sink = FakeSink(broken = true)
+        metrics = sink
+        val uncaught = CopyOnWriteArrayList<Throwable>()
+        val previousHandler = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { _, error -> uncaught.add(error) }
+        try {
+            startWith(prediction(none))
+            sendWindow(baseNanos + 31_000_000L)
+            sendWindow(baseNanos + 61_000_000_000L) // the batch of the first minute is sent, and the send fails
+            waitUntil("the failing send") { sink.reports.size == 1 }
+
+            sendWindow(baseNanos + 61_100_000_000L) // the same stream goes on
+
+            assertEquals(3L, state.windowsClassified)
+            assertEquals("the error must not escape", emptyList<Throwable>(), uncaught.toList())
+        } finally {
+            Thread.setDefaultUncaughtExceptionHandler(previousHandler)
+        }
+    }
+
+    @Test
+    fun theLastBatchIsSentWhenTheViewModelIsCleared() {
+        val sink = FakeSink()
+        metrics = sink
+        startWith(prediction(none))
+        sendWindow(baseNanos)
+        viewModelCleared = true
+
+        vm.viewModelScope.cancel() // what clearing the view model does, for example when the user presses Back
+
+        waitUntil("the batch of the cleared view model") { sink.reports.size == 1 }
+        assertEquals(1, sink.reports[0].summary.predictions)
     }
 
     @Test

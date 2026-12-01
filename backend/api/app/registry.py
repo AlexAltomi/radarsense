@@ -5,10 +5,13 @@ as parameters.
 """
 import hashlib
 import json
+import re
 import sqlite3
 from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
+
+VERSION_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 
 SCHEMA = """CREATE TABLE IF NOT EXISTS models (
     id INTEGER PRIMARY KEY,
