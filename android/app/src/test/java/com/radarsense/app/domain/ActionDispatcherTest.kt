@@ -91,4 +91,19 @@ class ActionDispatcherTest {
         assertEquals(2, swapped.state.slide)
         assertNull("label3 is not in this table", swapped.dispatch(label3))
     }
+
+    @Test
+    fun replacingTheMappingKeepsWhatIsOnTheScreen() {
+        dispatcher.dispatch(label3)
+        dispatcher.dispatch(label1)
+        val before = dispatcher.state
+
+        dispatcher.mapping = mapOf("label3" to Action.PreviousSlide)
+
+        assertEquals(before, dispatcher.state)
+        assertEquals(Action.PreviousSlide, dispatcher.dispatch(label3))
+        assertEquals(1, dispatcher.state.slide)
+        assertNull("label1 now does nothing", dispatcher.dispatch(label1))
+        assertEquals(true, dispatcher.state.playing)
+    }
 }

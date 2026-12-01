@@ -15,12 +15,15 @@ data class ActionState(
 /**
  * Turns a fired gesture into a change of [ActionState]. Plain Kotlin, no Android classes.
  *
- * The mapping from gesture to action is the one table [DEFAULT_MAPPING]. To change what a gesture does, change a
- * line there. The keys are the neutral class names from the model card (see [ModelClasses]).
+ * The default mapping from gesture to action is the one table [DEFAULT_MAPPING]; the user can change it on the
+ * Settings screen. The keys are the neutral class names from the model card (see [ModelClasses]).
  *
  * Not thread-safe: call it from one thread (the view model calls it on the main thread).
  */
-class ActionDispatcher(private val mapping: Map<String, Action> = DEFAULT_MAPPING) {
+class ActionDispatcher(
+    /** What each gesture does. It can be replaced at any time; [state] stays as it is. */
+    var mapping: Map<String, Action> = DEFAULT_MAPPING,
+) {
     var state: ActionState = ActionState()
         private set
 

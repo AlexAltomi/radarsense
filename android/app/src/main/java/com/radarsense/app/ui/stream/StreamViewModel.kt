@@ -46,6 +46,7 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.retryWhen
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 sealed interface StreamStatus {
     data object Idle : StreamStatus
@@ -106,7 +107,7 @@ class StreamViewModel(
     private val inferenceDispatcher: CoroutineDispatcher = Dispatchers.Default,
     /** Turns fired gestures into slide, play and light changes. Touched only on the main thread. */
     private val actionDispatcher: ActionDispatcher = ActionDispatcher(),
-    /** Gives the detector settings and the saved server address. Read when a stream starts, not while it runs. */
+    /** Gives the detector settings, the action mapping and the saved address. Read when a stream starts, not later. */
     private val settingsProvider: SettingsProvider = DefaultSettingsProvider,
     /** Where fired gestures are saved. */
     private val gestureLog: GestureLog = NoGestureLog,
@@ -201,6 +202,8 @@ class StreamViewModel(
             resetCounters()
             _state.update { it.copy(status = StreamStatus.Connecting, expected = "-", fps = 0.0) }
             val detectorSettings = loadSettingsAndSaveUrl(url)
+            // The dispatcher belongs to the main thread. This is done before inference starts, so before any fire.
+            withContext(Dispatchers.Main.immediate) { actionDispatcher.mapping = detectorSettings.actionMapping }
             try {
                 coroutineScope {
                     val inference = launch(inferenceDispatcher) { runInference(detectorSettings) }
@@ -230,7 +233,7 @@ class StreamViewModel(
     }
 
     /**
-     * Saves the address the user connected with, and reads the detector settings for this stream. The settings are
+     * Saves the address the user connected with, and reads the settings for this stream. The settings are
      * read once here, so a change made on the Settings screen waits for the next stream. If the store cannot be
      * read, the defaults are used and the stream still starts.
      */

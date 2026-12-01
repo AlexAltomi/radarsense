@@ -1,6 +1,7 @@
 package com.radarsense.app.ui.settings
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -9,16 +10,25 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.radarsense.app.domain.Action
 import com.radarsense.app.domain.ModelCardResult
+import com.radarsense.app.domain.ModelClasses
 import com.radarsense.app.domain.SettingsField
 import com.radarsense.app.domain.SettingsLimits
 import java.util.Locale
@@ -33,6 +43,7 @@ fun SettingsScreen(
     onServerUrlChange: (String) -> Unit,
     onThresholdChange: (String) -> Unit,
     onCooldownChange: (String) -> Unit,
+    onActionChange: (String, Action?) -> Unit,
     onSave: () -> Unit,
     onReset: () -> Unit,
     onCheckForUpdate: () -> Unit,
@@ -84,6 +95,10 @@ fun SettingsScreen(
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
         )
+        Text("Gesture actions", style = MaterialTheme.typography.titleMedium)
+        for (gesture in ModelClasses.GESTURES) {
+            ActionPicker(gesture, state.actionMapping[gesture]) { onActionChange(gesture, it) }
+        }
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Button(onClick = onSave) { Text("Save") }
             OutlinedButton(onClick = onReset) { Text("Reset to defaults") }
@@ -110,4 +125,36 @@ fun SettingsScreen(
         Text("About", style = MaterialTheme.typography.titleMedium)
         Text(DATASET_CREDIT)
     }
+}
+
+/** One gesture and the dropdown that chooses what it does. */
+@Composable
+private fun ActionPicker(gesture: String, action: Action?, onPick: (Action?) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(gesture)
+        Box {
+            OutlinedButton(onClick = { open = true }) { Text(actionTitle(action)) }
+            DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+                for (choice in Action.entries + null) {
+                    DropdownMenuItem(
+                        text = { Text(actionTitle(choice)) },
+                        onClick = {
+                            open = false
+                            onPick(choice)
+                        },
+                    )
+                }
+            }
+        }
+    }
+}
+
+private fun actionTitle(action: Action?): String = when (action) {
+    Action.PreviousSlide -> "Previous slide"
+    Action.NextSlide -> "Next slide"
+    Action.PlayPause -> "Play / pause"
+    Action.LightsOff -> "Lights off"
+    Action.LightsOn -> "Lights on"
+    null -> "Nothing"
 }

@@ -1,6 +1,10 @@
 package com.radarsense.app.data.settings
 
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.stringPreferencesKey
+import com.radarsense.app.domain.Action
+import com.radarsense.app.domain.ActionDispatcher
 import com.radarsense.app.domain.AppSettings
 import com.radarsense.app.domain.Check
 import com.radarsense.app.domain.SettingsField
@@ -100,4 +104,31 @@ class SettingsStoreTest {
         assertEquals(AppSettings(), store.current())
     }
 
+    @Test
+    fun aMappingWithARepeatAndNothingComesBack() = runBlocking {
+        val store = newStore()
+        // label2 and label3 do the same thing; label1, label6 and label7 do nothing.
+        val mapping = mapOf("label2" to Action.NextSlide, "label3" to Action.NextSlide)
+        assertTrue(store.save(AppSettings(actionMapping = mapping)).isEmpty())
+        assertEquals(mapping, store.current().actionMapping)
+    }
+
+    @Test
+    fun anUnknownStoredActionFallsBackToThatGesturesDefault() = runBlocking {
+        val data = PreferenceDataStoreFactory.create(scope = scope) { folder.root.resolve("bad.preferences_pb") }
+        data.edit {
+            it[stringPreferencesKey("action_label2")] = "Dance"
+            it[stringPreferencesKey("action_label3")] = "LightsOn"
+        }
+        val expected = ActionDispatcher.DEFAULT_MAPPING + ("label3" to Action.LightsOn)
+        assertEquals(expected, SettingsStore(data).current().actionMapping)
+    }
+
+    @Test
+    fun resetPutsTheDefaultMappingBack() = runBlocking {
+        val store = newStore()
+        store.save(AppSettings(actionMapping = emptyMap()))
+        store.reset()
+        assertEquals(ActionDispatcher.DEFAULT_MAPPING, store.current().actionMapping)
+    }
 }

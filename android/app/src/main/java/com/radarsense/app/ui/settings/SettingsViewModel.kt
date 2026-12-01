@@ -3,6 +3,8 @@ package com.radarsense.app.ui.settings
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.radarsense.app.data.settings.SettingsStore
+import com.radarsense.app.domain.Action
+import com.radarsense.app.domain.ActionDispatcher
 import com.radarsense.app.domain.AppSettings
 import com.radarsense.app.domain.ModelCardParser
 import com.radarsense.app.domain.ModelCardResult
@@ -25,6 +27,8 @@ data class SettingsUiState(
     val serverUrl: String = "",
     val threshold: String = "",
     val cooldownMs: String = "",
+    /** What each gesture does, as chosen on the screen. A gesture that is not in the map does nothing. */
+    val actionMapping: Map<String, Action> = ActionDispatcher.DEFAULT_MAPPING,
     /** One plain-text message per field that was refused. */
     val errors: Map<SettingsField, String> = emptyMap(),
     /** Shown after a save or a reset, or when saving failed. Null when there is nothing to say. */
@@ -91,6 +95,12 @@ class SettingsViewModel(
     fun onThresholdChange(value: String) = _state.update { it.copy(threshold = value, message = null) }
     fun onCooldownChange(value: String) = _state.update { it.copy(cooldownMs = value, message = null) }
 
+    /** Chooses what a gesture does; null means nothing. Like the text fields, it is stored by "Save". */
+    fun onActionChange(gesture: String, action: Action?) = _state.update {
+        val mapping = if (action == null) it.actionMapping - gesture else it.actionMapping + (gesture to action)
+        it.copy(actionMapping = mapping, message = null)
+    }
+
     fun save() {
         val current = _state.value
         when (val parsed = SettingsValidation.parse(current.serverUrl, current.threshold, current.cooldownMs)) {
@@ -98,8 +108,10 @@ class SettingsViewModel(
                 it.copy(errors = parsed.errors, message = "Nothing was saved. Fix the marked fields.")
             }
             is ParsedSettings.Valid -> viewModelScope.launch {
+                // The parsed text fields carry the default mapping, so the chosen one has to be put back in.
+                val settings = parsed.settings.copy(actionMapping = current.actionMapping)
                 val errors = try {
-                    store.save(parsed.settings)
+                    store.save(settings)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -107,7 +119,7 @@ class SettingsViewModel(
                     return@launch
                 }
                 if (errors.isEmpty()) {
-                    showStored(parsed.settings, message = "Saved. The new values are used from the next stream.")
+                    showStored(settings, message = "Saved. The new values are used from the next stream.")
                 } else {
                     _state.update { it.copy(errors = errors, message = "Nothing was saved. Fix the marked fields.") }
                 }
@@ -134,6 +146,7 @@ class SettingsViewModel(
             serverUrl = settings.serverUrl,
             threshold = settings.confidenceThreshold.toString(),
             cooldownMs = settings.cooldownMs.toString(),
+            actionMapping = settings.actionMapping,
             errors = emptyMap(),
             message = message,
         )

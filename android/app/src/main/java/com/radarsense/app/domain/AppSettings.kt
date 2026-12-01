@@ -7,6 +7,8 @@ data class AppSettings(
     val serverUrl: String = SettingsDefaults.SERVER_URL,
     val confidenceThreshold: Float = SettingsDefaults.THRESHOLD,
     val cooldownMs: Int = SettingsDefaults.COOLDOWN_MS,
+    /** What each gesture does, keyed by class name. A gesture that is not in the map does nothing. */
+    val actionMapping: Map<String, Action> = ActionDispatcher.DEFAULT_MAPPING,
 ) {
     /** A new detector with these settings. The "2 predictions in a row" rule is fixed in the detector itself. */
     fun newDetector(): GestureDetector = GestureDetector(confidenceThreshold, cooldownMs * NANOS_PER_MS)
