@@ -8,6 +8,8 @@ import androidx.activity.viewModels
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Button
@@ -24,9 +26,15 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import com.radarsense.app.data.history.GestureDatabase
+import com.radarsense.app.data.history.RoomGestureLog
 import com.radarsense.app.data.ml.LiteRtGestureClassifier
 import com.radarsense.app.data.settings.SettingsStore
 import com.radarsense.app.data.settings.settingsDataStore
+import com.radarsense.app.domain.ModelCardParser
+import com.radarsense.app.domain.ModelCardResult
+import com.radarsense.app.ui.history.HistoryScreen
+import com.radarsense.app.ui.history.HistoryViewModel
 import com.radarsense.app.ui.actions.ActionsScreen
 import com.radarsense.app.ui.settings.SettingsScreen
 import com.radarsense.app.ui.settings.SettingsViewModel
@@ -38,6 +46,20 @@ import com.radarsense.app.ui.theme.RadarSenseTheme
 class MainActivity : ComponentActivity() {
     private val settingsStore by lazy { SettingsStore(applicationContext.settingsDataStore) }
 
+    private val gestureLog by lazy { RoomGestureLog(GestureDatabase.get(applicationContext).events()) }
+
+    private fun readModelCard(): String = assets.open("model_card.json").bufferedReader().use { it.readText() }
+
+    private val modelVersion by lazy {
+        (ModelCardParser.parse(readModelCard()) as? ModelCardResult.Ok)?.info?.version ?: "unknown"
+    }
+
+    private val historyViewModel: HistoryViewModel by viewModels {
+        viewModelFactory {
+            initializer { HistoryViewModel(gestureLog) }
+        }
+    }
+
     private val streamViewModel: StreamViewModel by viewModels {
         viewModelFactory {
             initializer {
@@ -45,6 +67,8 @@ class MainActivity : ComponentActivity() {
                 StreamViewModel(
                     classifierProvider = { LiteRtGestureClassifier.fromAssets(applicationContext) },
                     settingsProvider = settingsStore,
+                    gestureLog = gestureLog,
+                    modelVersion = { modelVersion },
                 )
             }
         }
@@ -55,7 +79,7 @@ class MainActivity : ComponentActivity() {
             initializer {
                 SettingsViewModel(
                     store = settingsStore,
-                    readModelCard = { assets.open("model_card.json").bufferedReader().use { it.readText() } },
+                    readModelCard = ::readModelCard,
                 )
             }
         }
@@ -66,27 +90,35 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             RadarSenseTheme {
-                RadarSenseApp(streamViewModel, settingsViewModel)
+                RadarSenseApp(streamViewModel, settingsViewModel, historyViewModel)
             }
         }
     }
 }
 
 private enum class Screen(val title: String) {
-    Connect("Connect"), Live("Live"), Actions("Actions"), Settings("Settings")
+    Connect("Connect"), Live("Live"), Actions("Actions"), History("History"), Settings("Settings")
 }
 
-/** Four screens. Navigation Compose comes with History in Week 7. */
+/** Five screens, switched by the row of buttons at the top. The row scrolls sideways on a narrow screen. */
 @Composable
-private fun RadarSenseApp(viewModel: StreamViewModel, settingsViewModel: SettingsViewModel) {
+private fun RadarSenseApp(
+    viewModel: StreamViewModel,
+    settingsViewModel: SettingsViewModel,
+    historyViewModel: HistoryViewModel,
+) {
     var screen by rememberSaveable { mutableStateOf(Screen.Connect) }
     val state by viewModel.state.collectAsStateWithLifecycle()
     val actions by viewModel.actions.collectAsStateWithLifecycle()
     val settingsState by settingsViewModel.state.collectAsStateWithLifecycle()
+    val historyState by historyViewModel.state.collectAsStateWithLifecycle()
 
     Scaffold(modifier = Modifier.fillMaxSize()) { innerPadding ->
         Column(Modifier.padding(innerPadding)) {
-            Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 for (s in Screen.entries) {
                     if (s == screen) {
                         Button(onClick = {}) { Text(s.title) }
@@ -109,6 +141,11 @@ private fun RadarSenseApp(viewModel: StreamViewModel, settingsViewModel: Setting
                 )
                 Screen.Live -> LiveScreen(state = state, frames = viewModel.latestFrame)
                 Screen.Actions -> ActionsScreen(state = actions)
+                Screen.History -> HistoryScreen(
+                    state = historyState,
+                    onFilterChange = historyViewModel::setFilter,
+                    onClear = historyViewModel::clear,
+                )
                 Screen.Settings -> SettingsScreen(
                     state = settingsState,
                     onServerUrlChange = settingsViewModel::onServerUrlChange,

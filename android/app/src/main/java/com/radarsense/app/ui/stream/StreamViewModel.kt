@@ -19,6 +19,9 @@ import com.radarsense.app.domain.Frame
 import com.radarsense.app.domain.FrameBuffer
 import com.radarsense.app.domain.GestureClassifier
 import com.radarsense.app.domain.GestureDetector
+import com.radarsense.app.domain.GestureLog
+import com.radarsense.app.domain.GestureRecord
+import com.radarsense.app.domain.NoGestureLog
 import com.radarsense.app.domain.ModelClasses
 import com.radarsense.app.domain.WindowDecoder
 import java.io.IOException
@@ -105,6 +108,13 @@ class StreamViewModel(
     private val actionDispatcher: ActionDispatcher = ActionDispatcher(),
     /** Gives the detector settings and the saved server address. Read when a stream starts, not while it runs. */
     private val settingsProvider: SettingsProvider = DefaultSettingsProvider,
+    /** Where fired gestures are saved. */
+    private val gestureLog: GestureLog = NoGestureLog,
+    /** Version of the model in use, saved with every fired gesture. Read on [logDispatcher]. */
+    private val modelVersion: () -> String = { "unknown" },
+    /** Wall-clock time in milliseconds for the history. */
+    private val wallClock: () -> Long = System::currentTimeMillis,
+    private val logDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : ViewModel() {
     private val _state = MutableStateFlow(StreamUiState())
     val state: StateFlow<StreamUiState> = _state.asStateFlow()
@@ -164,6 +174,7 @@ class StreamViewModel(
     private val clearEpoch = AtomicInteger(0) // goes up every time the frame buffer is emptied
     @Volatile private var windowEpoch = 0 // clearEpoch when the window was decoded
     @Volatile private var windowReceivedAtNanos = 0L // arrival time of the frame that completed the window
+    @Volatile private var windowLabel = Frame.UNKNOWN_LABEL // true label found in the window, see labelInWindow()
     private var droppedWindows = 0L // ingestion only
 
     fun setServerUrl(value: String) {
@@ -315,7 +326,39 @@ class StreamViewModel(
         decoder.decode(buffer) // safe: inference is idle, so nobody reads decoder.output now
         windowEpoch = clearEpoch.get()
         windowReceivedAtNanos = completingFrame.receivedAtNanos
+        windowLabel = labelInWindow()
         if (!work.trySend(Unit).isSuccess) busy.set(false) // cannot happen: at most one window is in flight
+    }
+
+    /**
+     * The true label of the window in the buffer: the first gesture found in any of its frames. A fire often comes
+     * after the gesture has ended, so the newest frame alone is not enough. Without a gesture the result is "none"
+     * (class 0), or unknown if any frame had no label. Ingestion only.
+     */
+    private fun labelInWindow(): Int {
+        var unknown = false
+        for (i in 0 until buffer.size) {
+            val label = buffer[i].label
+            if (label == Frame.UNKNOWN_LABEL) unknown = true else if (label != GestureDetector.NONE) return label
+        }
+        return if (unknown) Frame.UNKNOWN_LABEL else GestureDetector.NONE
+    }
+
+    /** Saves a fired gesture without holding up inference. A history that cannot be written never stops the app. */
+    private fun saveToHistory(gesture: Int, confidence: Float, latencyMs: Double, label: Int) {
+        val timeMs = wallClock()
+        val expected = if (label == Frame.UNKNOWN_LABEL) "unknown" else ModelClasses.name(label)
+        viewModelScope.launch(logDispatcher) {
+            try {
+                gestureLog.add(
+                    GestureRecord(timeMs, ModelClasses.name(gesture), confidence, latencyMs, modelVersion(), expected),
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // The row is lost. The gesture has already done its action.
+            }
+        }
     }
 
     /** Inference. Takes windows one at a time, runs the classifier and feeds the detector. */
@@ -327,6 +370,7 @@ class StreamViewModel(
             for (windowReady in work) {
                 val epoch = windowEpoch
                 val receivedAt = windowReceivedAtNanos
+                val label = windowLabel
                 val prediction = try {
                     classifier.classify(decoder.output) // probabilities, after softmax
                 } finally {
@@ -348,7 +392,10 @@ class StreamViewModel(
                 val latencyMs = if (firedClass != null) (clock() - receivedAt) / 1e6 else null
                 // Sent before the state is updated, so a reader that sees the new fire count can rely on the event
                 // having been delivered. tryEmit cannot fail with a 64-event buffer unless the collector is stuck.
-                if (firedClass != null) _fires.tryEmit(firedClass)
+                if (firedClass != null) {
+                    _fires.tryEmit(firedClass)
+                    saveToHistory(firedClass, prediction.confidence, latencyMs!!, label)
+                }
                 _state.update {
                     it.copy(
                         prediction = ModelClasses.name(prediction.classIndex),
