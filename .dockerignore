@@ -1,0 +1,8 @@
+# Only what the two images copy. Data, virtual environments, .git, the app and secrets never reach a build.
+*
+!backend/
+!dsp/radarsense_dsp/
+!training/splits.json
+**/tests
+**/__pycache__
+**/.env*

@@ -126,6 +126,10 @@ def create_app(cache_dir: str | Path | None = None, splits_path: str | Path | No
 
     app = FastAPI(title="RadarSense replay server", lifespan=lifespan)
 
+    @app.get("/health")
+    def health() -> dict:  # Requests are served only after the lifespan has built the index.
+        return {"status": "ok", "service": "replay"}
+
     @app.websocket("/ws/stream")
     async def stream(ws: WebSocket) -> None:
         await ws.accept()
