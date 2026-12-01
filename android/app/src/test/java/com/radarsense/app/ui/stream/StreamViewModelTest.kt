@@ -9,6 +9,9 @@ import com.radarsense.app.domain.DefaultSettingsProvider
 import com.radarsense.app.domain.Frame
 import com.radarsense.app.domain.SettingsProvider
 import com.radarsense.app.domain.GestureClassifier
+import com.radarsense.app.domain.GestureLog
+import com.radarsense.app.domain.GestureRecord
+import com.radarsense.app.domain.NoGestureLog
 import com.radarsense.app.domain.Prediction
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
@@ -24,6 +27,7 @@ import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
@@ -88,6 +92,21 @@ class StreamViewModelTest {
     private lateinit var vm: StreamViewModel
     private var settingsProvider: SettingsProvider = DefaultSettingsProvider
 
+    private var gestureLog: GestureLog = NoGestureLog
+
+    /** History held in memory. With [broken] set, every save fails. */
+    private class FakeLog(private val broken: Boolean = false) : GestureLog {
+        val saved = CopyOnWriteArrayList<GestureRecord>()
+        val attempts = AtomicInteger(0)
+        override suspend fun add(record: GestureRecord) {
+            attempts.incrementAndGet()
+            if (broken) throw IllegalStateException("disk full")
+            saved.add(record)
+        }
+        override fun records(): Flow<List<GestureRecord>> = flowOf(saved.toList())
+        override suspend fun clear() = saved.clear()
+    }
+
     /** Settings held in memory. Tests change [settings] to show that a running stream does not notice. */
     private class FakeSettings(@Volatile var settings: AppSettings) : SettingsProvider {
         val savedUrls = CopyOnWriteArrayList<String>()
@@ -139,6 +158,10 @@ class StreamViewModelTest {
             ingestDispatcher = ingestExecutor.asCoroutineDispatcher(),
             inferenceDispatcher = inferenceExecutor.asCoroutineDispatcher(),
             settingsProvider = settingsProvider,
+            gestureLog = gestureLog,
+            modelVersion = { "test-model" },
+            wallClock = { 1_234L },
+            logDispatcher = Dispatchers.Unconfined,
         )
         vm.start()
     }
@@ -152,10 +175,10 @@ class StreamViewModelTest {
     }
 
     /** Sends one frame and waits until the view model has handled it. */
-    private fun send(clipStart: Boolean = false) {
+    private fun send(clipStart: Boolean = false, label: Int = Frame.UNKNOWN_LABEL) {
         val seq = nextSeq++
         val frame = Frame(
-            seq = seq, serverTimeMs = 0L, label = Frame.UNKNOWN_LABEL,
+            seq = seq, serverTimeMs = 0L, label = label,
             flags = if (clipStart) Frame.FLAG_CLIP_START else 0,
             // Every frame has its own pixel value, so a window decoded from other frames would look different.
             pixels = ByteArray(Frame.PAYLOAD_BYTES) { ((seq % 250) + 1).toByte() },
@@ -433,6 +456,64 @@ class StreamViewModelTest {
         val status = state.status
         assertTrue("expected an error but got $status", status is StreamStatus.Failed)
         assertTrue(fake.savedUrls.isEmpty())
+    }
+
+    @Test
+    fun aFiredGestureIsSavedWithItsDetails() {
+        val log = FakeLog()
+        gestureLog = log
+        startWith(prediction(gestureA, 0.9f), prediction(gestureA, 0.85f))
+        sendWindow(baseNanos)
+        assertTrue("nothing fired yet, so nothing is saved", log.saved.isEmpty())
+        sendWindow(baseNanos + 35_000_000L + 50_000_000L)
+        waitUntil("fire saved") { log.saved.size == 1 }
+        val row = log.saved[0]
+        assertEquals("label2", row.gesture)
+        assertEquals(0.85f, row.confidence, 0f)
+        assertEquals(50.0, row.latencyMs, 0.001)
+        assertEquals("test-model", row.modelVersion)
+        assertEquals(1_234L, row.timeMs)
+        assertEquals("frames without a label", "unknown", row.expected)
+    }
+
+    @Test
+    fun theExpectedGestureIsFoundInTheWindowEvenWhenTheNewestFrameHasNone() {
+        val log = FakeLog()
+        gestureLog = log
+        startWith(prediction(gestureA), prediction(gestureA))
+        repeat(10) { send(label = none) }
+        repeat(8) { send(label = gestureA) }
+        repeat(14) { send(label = none) } // frame 32: first window
+        waitUntil("window 1") { state.windowsClassified >= 1 }
+        repeat(4) { send(label = none) } // second window still holds the gesture frames
+        waitUntil("fire saved") { log.saved.size == 1 }
+        assertEquals("label2", log.saved[0].expected)
+    }
+
+    @Test
+    fun aFireInAWindowWithoutAGestureIsSavedAsExpectedNone() {
+        val log = FakeLog()
+        gestureLog = log
+        startWith(prediction(gestureA), prediction(gestureA))
+        repeat(32) { send(label = none) }
+        waitUntil("window 1") { state.windowsClassified >= 1 }
+        repeat(4) { send(label = none) }
+        waitUntil("fire saved") { log.saved.size == 1 }
+        assertEquals("none", log.saved[0].expected)
+    }
+
+    @Test
+    fun aHistoryThatCannotBeWrittenDoesNotStopTheStreamOrTheAction() {
+        val log = FakeLog(broken = true)
+        gestureLog = log
+        val nextSlide = 3
+        startWith(prediction(nextSlide), prediction(nextSlide), prediction(none))
+        sendWindow(baseNanos)
+        sendWindow(baseNanos)
+        waitUntil("save attempted") { log.attempts.get() == 1 }
+        assertEquals(2, vm.actions.value.slide)
+        sendWindow(baseNanos + 700_000_000L)
+        assertEquals("still classifying", 3L, state.windowsClassified)
     }
 
     @Test
