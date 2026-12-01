@@ -10,6 +10,11 @@ import com.radarsense.app.data.net.StreamEvent
 import com.radarsense.app.data.net.StreamProtocol
 import com.radarsense.app.domain.ActionDispatcher
 import com.radarsense.app.domain.ActionState
+import com.radarsense.app.domain.AppSettings
+import com.radarsense.app.domain.Check
+import com.radarsense.app.domain.DefaultSettingsProvider
+import com.radarsense.app.domain.SettingsProvider
+import com.radarsense.app.domain.SettingsValidation
 import com.radarsense.app.domain.Frame
 import com.radarsense.app.domain.FrameBuffer
 import com.radarsense.app.domain.GestureClassifier
@@ -98,6 +103,8 @@ class StreamViewModel(
     private val inferenceDispatcher: CoroutineDispatcher = Dispatchers.Default,
     /** Turns fired gestures into slide, play and light changes. Touched only on the main thread. */
     private val actionDispatcher: ActionDispatcher = ActionDispatcher(),
+    /** Gives the detector settings and the saved server address. Read when a stream starts, not while it runs. */
+    private val settingsProvider: SettingsProvider = DefaultSettingsProvider,
 ) : ViewModel() {
     private val _state = MutableStateFlow(StreamUiState())
     val state: StateFlow<StreamUiState> = _state.asStateFlow()
@@ -118,6 +125,23 @@ class StreamViewModel(
                 actionDispatcher.dispatch(classIndex)
                 _actions.value = actionDispatcher.state
             }
+        }
+    }
+
+    // True once the user has typed in the server field, so the saved address does not overwrite their text.
+    private var serverUrlEdited = false
+
+    init {
+        // Show the saved server address on the Connect screen.
+        viewModelScope.launch {
+            val saved = try {
+                settingsProvider.current().serverUrl
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                return@launch // keep the default address
+            }
+            if (!serverUrlEdited) _state.update { it.copy(serverUrl = saved) }
         }
     }
 
@@ -142,7 +166,10 @@ class StreamViewModel(
     @Volatile private var windowReceivedAtNanos = 0L // arrival time of the frame that completed the window
     private var droppedWindows = 0L // ingestion only
 
-    fun setServerUrl(value: String) = _state.update { it.copy(serverUrl = value) }
+    fun setServerUrl(value: String) {
+        serverUrlEdited = true
+        _state.update { it.copy(serverUrl = value) }
+    }
     fun setUser(value: String) = _state.update { it.copy(user = value) }
     fun setGesture(value: String) = _state.update { it.copy(gesture = value) }
 
@@ -154,14 +181,20 @@ class StreamViewModel(
             loop = true,
         )
         val url = settings.serverUrl.trim()
+        val urlCheck = SettingsValidation.serverUrl(url)
+        if (urlCheck is Check.Bad) {
+            _state.update { it.copy(status = StreamStatus.Failed(urlCheck.message), fps = 0.0) }
+            return
+        }
         val previous = job
         job = viewModelScope.launch(ingestDispatcher) {
             previous?.cancelAndJoin()
             resetCounters()
             _state.update { it.copy(status = StreamStatus.Connecting, expected = "-", fps = 0.0) }
+            val detectorSettings = loadSettingsAndSaveUrl(url)
             try {
                 coroutineScope {
-                    val inference = launch(inferenceDispatcher) { runInference() }
+                    val inference = launch(inferenceDispatcher) { runInference(detectorSettings) }
                     source.stream(url, request)
                         .retryWhen { cause, attempt ->
                             if (cause !is IOException) return@retryWhen false
@@ -184,6 +217,22 @@ class StreamViewModel(
                 val message = e.message ?: e::class.java.simpleName
                 _state.update { it.copy(status = StreamStatus.Failed("Classifier: $message"), fps = 0.0) }
             }
+        }
+    }
+
+    /**
+     * Saves the address the user connected with, and reads the detector settings for this stream. The settings are
+     * read once here, so a change made on the Settings screen waits for the next stream. If the store cannot be
+     * read, the defaults are used and the stream still starts.
+     */
+    private suspend fun loadSettingsAndSaveUrl(url: String): AppSettings {
+        try {
+            settingsProvider.saveServerUrl(url)
+            return settingsProvider.current()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            return AppSettings()
         }
     }
 
@@ -270,8 +319,9 @@ class StreamViewModel(
     }
 
     /** Inference. Takes windows one at a time, runs the classifier and feeds the detector. */
-    private suspend fun runInference() {
-        val detector = GestureDetector() // the project's settings: 0.8, 2 in a row, 600 ms cooldown
+    private suspend fun runInference(settings: AppSettings) {
+        // Threshold and cooldown come from the settings; the "2 in a row" rule is fixed in the detector.
+        val detector = settings.newDetector()
         var appliedEpoch = clearEpoch.get()
         classifierProvider().use { classifier ->
             for (windowReady in work) {

@@ -25,18 +25,38 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.radarsense.app.data.ml.LiteRtGestureClassifier
+import com.radarsense.app.data.settings.SettingsStore
+import com.radarsense.app.data.settings.settingsDataStore
 import com.radarsense.app.ui.actions.ActionsScreen
+import com.radarsense.app.ui.settings.SettingsScreen
+import com.radarsense.app.ui.settings.SettingsViewModel
 import com.radarsense.app.ui.stream.ConnectScreen
 import com.radarsense.app.ui.stream.LiveScreen
 import com.radarsense.app.ui.stream.StreamViewModel
 import com.radarsense.app.ui.theme.RadarSenseTheme
 
 class MainActivity : ComponentActivity() {
+    private val settingsStore by lazy { SettingsStore(applicationContext.settingsDataStore) }
+
     private val streamViewModel: StreamViewModel by viewModels {
         viewModelFactory {
             initializer {
                 // The model is loaded later, on the inference thread, when a stream starts.
-                StreamViewModel(classifierProvider = { LiteRtGestureClassifier.fromAssets(applicationContext) })
+                StreamViewModel(
+                    classifierProvider = { LiteRtGestureClassifier.fromAssets(applicationContext) },
+                    settingsProvider = settingsStore,
+                )
+            }
+        }
+    }
+
+    private val settingsViewModel: SettingsViewModel by viewModels {
+        viewModelFactory {
+            initializer {
+                SettingsViewModel(
+                    store = settingsStore,
+                    readModelCard = { assets.open("model_card.json").bufferedReader().use { it.readText() } },
+                )
             }
         }
     }
@@ -46,20 +66,23 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             RadarSenseTheme {
-                RadarSenseApp(streamViewModel)
+                RadarSenseApp(streamViewModel, settingsViewModel)
             }
         }
     }
 }
 
-private enum class Screen(val title: String) { Connect("Connect"), Live("Live"), Actions("Actions") }
+private enum class Screen(val title: String) {
+    Connect("Connect"), Live("Live"), Actions("Actions"), Settings("Settings")
+}
 
-/** Three screens. Navigation Compose comes with History and Settings in Week 7. */
+/** Four screens. Navigation Compose comes with History in Week 7. */
 @Composable
-private fun RadarSenseApp(viewModel: StreamViewModel) {
+private fun RadarSenseApp(viewModel: StreamViewModel, settingsViewModel: SettingsViewModel) {
     var screen by rememberSaveable { mutableStateOf(Screen.Connect) }
     val state by viewModel.state.collectAsStateWithLifecycle()
     val actions by viewModel.actions.collectAsStateWithLifecycle()
+    val settingsState by settingsViewModel.state.collectAsStateWithLifecycle()
 
     Scaffold(modifier = Modifier.fillMaxSize()) { innerPadding ->
         Column(Modifier.padding(innerPadding)) {
@@ -86,6 +109,14 @@ private fun RadarSenseApp(viewModel: StreamViewModel) {
                 )
                 Screen.Live -> LiveScreen(state = state, frames = viewModel.latestFrame)
                 Screen.Actions -> ActionsScreen(state = actions)
+                Screen.Settings -> SettingsScreen(
+                    state = settingsState,
+                    onServerUrlChange = settingsViewModel::onServerUrlChange,
+                    onThresholdChange = settingsViewModel::onThresholdChange,
+                    onCooldownChange = settingsViewModel::onCooldownChange,
+                    onSave = settingsViewModel::save,
+                    onReset = settingsViewModel::resetToDefaults,
+                )
             }
         }
     }
