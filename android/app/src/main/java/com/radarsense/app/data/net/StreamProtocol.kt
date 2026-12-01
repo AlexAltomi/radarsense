@@ -27,8 +27,8 @@ class StreamProtocolException(message: String, cause: Throwable? = null) : Illeg
 
 /** Builds and reads the JSON messages of /ws/stream. The format is described in docs/project-rules.md. */
 object StreamProtocol {
-    /** The replay server directly, until Caddy serves it on port 8080 in Week 8. */
-    const val DEFAULT_URL = "ws://10.0.2.2:8001/ws/stream"
+    /** The laptop as the emulator sees it. Caddy forwards /ws/ to the replay server. */
+    const val DEFAULT_URL = "ws://10.0.2.2:8080/ws/stream"
 
     private val EXPECTED_SHAPE = listOf(3, 32, 32)
     private const val EXPECTED_ENCODING = "uint8"

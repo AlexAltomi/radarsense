@@ -10,7 +10,7 @@ class SettingsValidationTest {
         val defaults = AppSettings()
         assertEquals(0.8f, defaults.confidenceThreshold, 0f)
         assertEquals(600, defaults.cooldownMs)
-        assertEquals("ws://10.0.2.2:8001/ws/stream", defaults.serverUrl)
+        assertEquals("ws://10.0.2.2:8080/ws/stream", defaults.serverUrl)
         assertTrue(SettingsValidation.errors(defaults).isEmpty())
     }
 

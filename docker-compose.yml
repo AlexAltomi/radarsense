@@ -1,0 +1,45 @@
+# Start with: docker compose up --build
+# RADARSENSE_DATA_DIR (default ./data) holds processed/, models/ and db/.
+# Only Caddy is reachable from outside, and only from this computer.
+name: radarsense
+
+services:
+  caddy:
+    image: caddy:2
+    ports:
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - ./backend/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+    depends_on:
+      - replay
+      - api
+
+  replay:
+    build:
+      context: .
+      dockerfile: backend/replay/Dockerfile
+    volumes:
+      - ${RADARSENSE_DATA_DIR:-./data}/processed:/data/processed:ro
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+
+  api:
+    build:
+      context: .
+      dockerfile: backend/api/Dockerfile
+    environment:
+      # Read from .env or the shell. With no token, uploads are refused.
+      RADARSENSE_UPLOAD_TOKEN: ${RADARSENSE_UPLOAD_TOKEN:-}
+    volumes:
+      - ${RADARSENSE_DATA_DIR:-./data}/models:/data/models
+      - ${RADARSENSE_DATA_DIR:-./data}/db:/data/db
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8002/api/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
