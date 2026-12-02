@@ -44,8 +44,8 @@ It is licensed under Creative Commons Attribution 4.0 International (CC BY 4.0,
 <https://creativecommons.org/licenses/by/4.0/>). The dataset is not included in this repository, and it is not
 redistributed by it. Changes were made: this project turns the raw radar frames into range-Doppler images, cuts the
 recordings into windows of 32 frames and uses the frame labels to label those windows. The dataset authors do not
-endorse this project. The app's Settings screen has a short credit under "About" (the dataset name, the licence and
-the DOI).
+endorse this project. The app's Settings screen has a short credit under "About" (the dataset name, the authors, the
+licence and the DOI).
 
 ## Repository layout
 
