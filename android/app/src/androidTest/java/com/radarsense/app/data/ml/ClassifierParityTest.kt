@@ -22,7 +22,7 @@ import org.junit.runner.RunWith
  *   adb push data/models/cnn-v1-e12/parity/. /sdcard/Android/data/com.radarsense.app/files/
  *
  * The test runs the real path: uint8 frames -> FrameBuffer -> WindowDecoder -> LiteRT classifier.
- * The full 1,000-window check is a Week 9 task.
+ * Run it on all 1,000 validation windows with: scripts/make_parity_subset.py --all (the default writes 48 windows).
  */
 @RunWith(AndroidJUnit4::class)
 class ClassifierParityTest {

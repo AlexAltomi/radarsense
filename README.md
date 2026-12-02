@@ -8,9 +8,44 @@ Software Development at UPT, 2026.
 The rules, dataset facts and specifications that the code follows are collected in
 [docs/project-rules.md](docs/project-rules.md). Please read that document first.
 
-## Dataset credit (CC BY 4.0)
-Frame-Labeled 60 GHz FMCW Radar Gesture Dataset (Infineon), Zenodo,
-DOI: 10.5281/zenodo.15178095. The dataset is not included in this repo.
+## Architecture
+
+![RadarSense architecture: the dataset is prepared offline, a Docker Compose stack (Caddy, replay server, API with dashboard) streams frames to the Android app, which classifies them and fires actions](docs/architecture.svg)
+
+The dataset is prepared once, offline, into a cache of 3 x 32 x 32 frames and into exported models. The Docker
+Compose stack serves them on port 8080 of this computer: the replay server streams the frames at 33 per second over
+a WebSocket, and the API keeps the model registry and the metrics. The app keeps the last 32 frames, classifies a
+window every 4 frames, and a detector turns the classifier output into a fired gesture, which is dispatched as an
+action and logged. Every rule and number is in [docs/project-rules.md](docs/project-rules.md).
+
+## Quick start
+
+On Windows, with the dataset already processed into `D:\radarsense-data` (see "Setup" and "Data pipeline"):
+
+1. Create the environment: `py -3.12 -m venv .venv`, then install `requirements.txt` (see "Setup").
+2. Start the servers: set `$env:RADARSENSE_DATA_DIR = "D:\radarsense-data"` and run `docker compose up --build`
+   (see "Starting the servers").
+3. Start an Android emulator and run the app from Android Studio.
+4. On the Connect screen keep the address `ws://10.0.2.2:8080/ws/stream` and press Start. The Live screen shows the
+   heatmap, the expected gesture from the recording and the gesture the model predicts.
+5. Open <http://127.0.0.1:8080/dashboard> to see the models and the latency of the batches the app sent.
+
+The checks (`pytest`, `ruff`, the Android tests) are described in "Running the checks" and "Android tests".
+
+## Dataset credit and licence
+
+The recordings come from the Frame-Labeled 60 GHz FMCW Radar Gesture Dataset, recorded with an Infineon XENSIV
+BGT60TR13C radar sensor:
+
+> Seifi, S., Sukianto, T., & Carbonelli, C. (2025). *Frame-Labeled 60 GHz FMCW Radar Gesture Dataset* (v1) [Data set].
+> Zenodo. <https://doi.org/10.5281/zenodo.15178095>
+
+It is licensed under Creative Commons Attribution 4.0 International (CC BY 4.0,
+<https://creativecommons.org/licenses/by/4.0/>). The dataset is not included in this repository, and it is not
+redistributed by it. Changes were made: this project turns the raw radar frames into range-Doppler images, cuts the
+recordings into windows of 32 frames and uses the frame labels to label those windows. The dataset authors do not
+endorse this project. The app's Settings screen has a short credit under "About" (the dataset name, the licence and
+the DOI).
 
 ## Repository layout
 
@@ -20,7 +55,9 @@ DOI: 10.5281/zenodo.15178095. The dataset is not included in this repo.
 | `training/` | Scripts that inspect the dataset, compute constants, build the cache and train the baseline model. The frozen user split is `training/splits.json`, and `training/dataset_inventory.md` describes the dataset. |
 | `backend/` | The replay server (`replay`), the API (`api`) and the reverse proxy (`caddy`). |
 | `android/` | The Android app (package `com.radarsense.app`). |
-| `docs/` | The project rules. |
+| `scripts/` | Helper scripts: the git pre-commit hook and `make_parity_subset.py` (data for the Android parity test). |
+| `tests/` | Repository-level tests: the CI workflow rules and this README. |
+| `docs/` | The project rules and the architecture picture. |
 | `data/` | A junction to `D:\radarsense-data`, which holds the dataset and the processed cache. It is ignored by git. |
 
 ## Data pipeline
@@ -121,7 +158,40 @@ If Caddy cannot use port 8080, stop whatever else listens there, for example an 
    older address keeps it until you tap Reset to defaults on the Settings screen. The Live screen then
    shows channel 0 as a heatmap, the expected class from the frame header, and the measured frame rate (about 33 fps).
 
-The app unit tests run with `cd android` and `gradlew.bat testDebugUnitTest`.
+The app tests are described in "Android tests".
+
+## Android tests
+
+All commands run in the `android` folder, with `JAVA_HOME` set to the Android Studio JDK
+(`$env:JAVA_HOME = "C:\Program Files\Android\Android Studio\jbr"`).
+
+Unit tests run on the laptop and need no emulator. CI runs them too:
+
+```
+.\gradlew.bat testDebugUnitTest
+```
+
+Instrumented tests run on a running emulator and are not part of CI, which has no emulator. Build and install the app
+and its tests, then run them:
+
+```
+.\gradlew.bat installDebug installDebugAndroidTest
+adb shell am instrument -w com.radarsense.app.test/androidx.test.runner.AndroidJUnitRunner
+```
+
+- `LiveScreenTest` checks the Live screen with a fake state and fake frames, so it needs no server and no data.
+- `ClassifierParityTest` checks that the app gives the same logits as the Python float32 model. It needs the parity
+  data, which is made from the validation users and is not in the repository. On the laptop make it and push it to the
+  app's files folder:
+
+  ```
+  .venv\Scripts\python.exe scripts\make_parity_subset.py --all
+  adb push data\models\cnn-v1-e12\parity\. /sdcard/Android/data/com.radarsense.app/files/
+  ```
+
+  `--all` writes the 1,000 validation windows (98 MB). Without it the script writes 48 windows. The result is printed
+  in the log as `parity: <n> windows, worst logit difference ..., top-1 disagreements ...`
+  (`adb logcat -d -s System.out`). The test fails if one top-1 answer differs or a logit differs by 0.001 or more.
 
 ## Model registry
 The API keeps the exported models, so that the app can later download a newer one.
