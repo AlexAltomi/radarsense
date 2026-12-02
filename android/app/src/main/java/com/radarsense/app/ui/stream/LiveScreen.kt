@@ -139,6 +139,12 @@ fun LiveScreen(
                 Value(LiveFormat.command(state.prediction, mapping), Modifier.weight(1f))
                 Value(LiveFormat.percent(state.confidence))
             }
+            if (state.modelStarting) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Spinner()
+                    Caption("Model starting")
+                }
+            }
             LinearProgressIndicator(
                 progress = { state.confidence.coerceIn(0f, 1f) },
                 modifier = Modifier.fillMaxWidth(),
