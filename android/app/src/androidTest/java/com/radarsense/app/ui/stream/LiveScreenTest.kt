@@ -8,10 +8,13 @@ import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.radarsense.app.domain.Frame
+import com.radarsense.app.ui.theme.RadarSenseTheme
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -43,65 +46,123 @@ class LiveScreenTest {
         return count
     }
 
-    @Test
-    fun showsEveryFieldOfTheState() {
-        val state = StreamUiState(
-            status = StreamStatus.Streaming,
-            expected = "swipe_left",
-            prediction = "swipe_right",
-            confidence = 0.93f,
-            fired = "push",
-            fireCount = 2,
-            latencyMs = 120.0,
-            windowsClassified = 12,
-            droppedWindows = 3,
-            fps = 25.0,
-            framesReceived = 400,
-            lostFrameResets = 1,
-        )
-        rule.setContent { LiveScreen(state, MutableStateFlow<Frame?>(null)) }
+    private val streaming = StreamUiState(
+        status = StreamStatus.Streaming,
+        expected = "label2",
+        prediction = "label3",
+        confidence = 0.93f,
+        fired = "label3",
+        fireCount = 2,
+        latencyMs = 120.0,
+        windowsClassified = 12,
+        droppedWindows = 3,
+        fps = 25.0,
+        framesReceived = 400,
+        lostFrameResets = 1,
+    )
 
-        rule.onNodeWithText("Expected: swipe_left").assertIsDisplayed()
-        rule.onNodeWithText("Prediction: swipe_right (93%)").assertIsDisplayed()
-        rule.onNodeWithText("Fired: push x2 · 120 ms").assertIsDisplayed()
-        rule.onNodeWithText("12 windows classified · 3 dropped (classifier busy)").assertIsDisplayed()
-        rule.onNodeWithText("Status: streaming").assertIsDisplayed()
-        rule.onNodeWithText("%.1f fps · %d frames · %d buffer resets after lost frames".format(25.0, 400, 1))
-            .assertIsDisplayed()
+    private fun show(state: StreamUiState, nowMs: Long? = null) {
+        rule.setContent { RadarSenseTheme { LiveScreen(state, MutableStateFlow<Frame?>(null), nowMs = nowMs) } }
     }
 
     @Test
-    fun beforeTheFirstFireItShowsNoCountAndNoLatency() {
-        rule.setContent { LiveScreen(StreamUiState(), MutableStateFlow<Frame?>(null)) }
+    fun theFiredCardSaysHowLongAgoItFired() {
+        show(streaming.copy(firedAtMs = 1_000L), nowMs = 13_000L)
+        rule.onNodeWithText("12 s ago").assertIsDisplayed()
+        rule.onNodeWithText("Reacted in 120 ms").assertIsDisplayed()
+    }
 
-        rule.onNodeWithText("Fired: -").assertIsDisplayed()
-        rule.onNodeWithText("Prediction: - (0%)").assertIsDisplayed()
-        rule.onNodeWithText("Status: stopped").assertIsDisplayed()
+    @Test
+    fun aFreshFireSaysJustNow() {
+        show(streaming.copy(firedAtMs = 1_000L), nowMs = 1_500L)
+        rule.onNodeWithText("Just now").assertIsDisplayed()
+    }
+
+    @Test
+    fun beforeAnyFireThereIsNoAge() {
+        show(StreamUiState(), nowMs = 5_000L)
+        rule.onNodeWithText("Just now").assertDoesNotExist()
+    }
+
+    @Test
+    fun theFiredCommandIsShownWithHowFastItReacted() {
+        show(streaming)
+        rule.onNodeWithText("Fired").assertIsDisplayed()
+        rule.onAllNodesWithText("Next slide").assertCountEquals(2) // fired card and prediction
+        rule.onNodeWithText("Reacted in 120 ms").assertIsDisplayed()
+        rule.onNodeWithText("label3", substring = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun theExpectedCardSitsBesideItAndSaysWhetherItDiffers() {
+        show(streaming)
+        rule.onNodeWithText("Expected").assertIsDisplayed()
+        rule.onNodeWithText("Previous slide").assertIsDisplayed()
+        rule.onNodeWithText("Differs").assertIsDisplayed()
+    }
+
+    @Test
+    fun aMatchingExpectationSaysMatches() {
+        show(streaming.copy(expected = "label3"))
+        rule.onNodeWithText("Matches").assertIsDisplayed()
+    }
+
+    @Test
+    fun thePredictionShowsItsCommandAndPercent() {
+        show(streaming)
+        rule.onNodeWithText("Prediction").assertIsDisplayed()
+        rule.onNodeWithText("93%").assertIsDisplayed()
+    }
+
+    @Test
+    fun theCountersAreSeparateLabelledTiles() {
+        show(streaming)
+        rule.onNodeWithText("25.0").assertIsDisplayed()
+        rule.onNodeWithText("frames/s").assertIsDisplayed()
+        rule.onNodeWithText("400").assertIsDisplayed()
+        rule.onNodeWithText("frames").assertIsDisplayed()
+        rule.onNodeWithText("1").assertIsDisplayed()
+        rule.onNodeWithText("resets").assertIsDisplayed()
+        rule.onNodeWithText("12 windows checked · 3 skipped (busy)").assertIsDisplayed()
+    }
+
+    @Test
+    fun beforeTheFirstFireItWaitsAndSaysHowToStart() {
+        show(StreamUiState())
+        rule.onNodeWithText("Waiting for a gesture").assertIsDisplayed()
+        rule.onNodeWithText("Stopped").assertIsDisplayed()
+        rule.onNodeWithText("Start a stream on Connect to see the radar.").assertIsDisplayed()
     }
 
     @Test
     fun aFailedStreamShowsItsReason() {
-        rule.setContent { LiveScreen(StreamUiState(status = StreamStatus.Failed("boom")), MutableStateFlow<Frame?>(null)) }
-
-        rule.onNodeWithText("Status: error: boom").assertIsDisplayed()
+        show(StreamUiState(status = StreamStatus.Failed("boom")))
+        rule.onNodeWithText("Error: boom").assertIsDisplayed()
     }
 
     @Test
     fun theScreenFollowsNewStatesAsTheyArrive() {
         var state by mutableStateOf(StreamUiState(status = StreamStatus.Connecting))
-        rule.setContent { LiveScreen(state, MutableStateFlow<Frame?>(null)) }
-        rule.onNodeWithText("Status: connecting").assertIsDisplayed()
+        rule.setContent { RadarSenseTheme { LiveScreen(state, MutableStateFlow<Frame?>(null)) } }
+        rule.onNodeWithText("Connecting").assertIsDisplayed()
 
-        rule.runOnIdle { state = state.copy(status = StreamStatus.Streaming, fired = "push", fireCount = 1) }
+        rule.runOnIdle { state = state.copy(status = StreamStatus.Streaming, fired = "label6", fireCount = 1) }
 
-        rule.onNodeWithText("Status: streaming").assertIsDisplayed()
-        rule.onNodeWithText("Fired: push x1").assertIsDisplayed()
+        rule.onNodeWithText("Streaming").assertIsDisplayed()
+        rule.onNodeWithText("Lights off").assertIsDisplayed()
+    }
+
+    @Test
+    fun theAxesAreNamed() {
+        show(streaming)
+        rule.onNodeWithText("Doppler →").assertIsDisplayed()
+        rule.onNodeWithText("↑ Range").assertIsDisplayed()
     }
 
     @Test
     fun theHeatmapRedrawsWhenANewFrameArrives() {
         val frames = MutableStateFlow<Frame?>(null)
-        rule.setContent { LiveScreen(StreamUiState(), frames) }
+        rule.setContent { RadarSenseTheme { LiveScreen(StreamUiState(), frames) } }
         val dark = HeatmapPalette.lut[0]
         val bright = HeatmapPalette.lut[255]
 

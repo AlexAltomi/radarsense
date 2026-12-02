@@ -84,6 +84,8 @@ data class StreamUiState(
     val fireCount: Int = 0,
     /** Time from the arrival of the window-completing frame to the detector firing, for the last fire. Null if none. */
     val latencyMs: Double? = null,
+    /** Wall-clock time of the last fire in milliseconds, or null. The Live screen turns it into "12 s ago". */
+    val firedAtMs: Long? = null,
     /** Windows that were due while the classifier was still busy and were skipped. */
     val droppedWindows: Long = 0,
     /** Windows that the classifier has finished. */
@@ -280,7 +282,7 @@ class StreamViewModel(
         _state.update {
             it.copy(
                 framesReceived = 0, lostFrameResets = 0,
-                prediction = "-", confidence = 0f, fired = "-", fireCount = 0, latencyMs = null,
+                prediction = "-", confidence = 0f, fired = "-", fireCount = 0, latencyMs = null, firedAtMs = null,
                 droppedWindows = 0, windowsClassified = 0,
             )
         }
@@ -438,6 +440,7 @@ class StreamViewModel(
                             fired = if (firedClass != null) ModelClasses.name(firedClass) else it.fired,
                             fireCount = if (firedClass != null) it.fireCount + 1 else it.fireCount,
                             latencyMs = latencyMs ?: it.latencyMs,
+                            firedAtMs = if (firedClass != null) wallClock() else it.firedAtMs,
                         )
                     }
                 }

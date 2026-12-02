@@ -7,9 +7,23 @@ import androidx.compose.ui.graphics.Color
 
 /*
  * The palette follows Apple's rules: neutral grey surfaces, one flat accent colour, and colour only where it
- * carries meaning (right, wrong, waiting). There are no gradients and no tinted greys. Every pair that holds
- * text is checked for contrast in ThemeColorsTest.
+ * carries meaning (right, wrong, waiting). There are no tinted greys. The only gradient is the card tone below:
+ * one grey, a few percent lighter on one side, never a second hue. Every pair that holds text is checked for
+ * contrast in ThemeColorsTest and DesignTokensTest.
  */
+
+/**
+ * A card's fill, top to bottom. The steps were computed in OKLCH (same hue and chroma, lightness moved by
+ * 0.03 for light, +0.01 and -0.015 for dark) and stored as hex, because Compose has no OKLCH. In light mode the
+ * card gets slightly darker downward; in dark mode it gets lighter upward, as if lit from above, which is how a
+ * raised surface reads on black.
+ */
+@Immutable
+data class CardTone(val top: Color, val bottom: Color)
+
+internal val LightCardTone = CardTone(top = Color(0xFFFFFFFF), bottom = Color(0xFFF5F5F5))
+
+internal val DarkCardTone = CardTone(top = Color(0xFF1E1E20), bottom = Color(0xFF19191B))
 
 /** Colours for outcomes. Always shown together with a word or a symbol, never alone. */
 @Immutable

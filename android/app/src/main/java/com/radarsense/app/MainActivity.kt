@@ -1,5 +1,6 @@
 package com.radarsense.app
 
+import com.radarsense.app.domain.ActionState
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -7,7 +8,9 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.Composable
@@ -34,6 +37,8 @@ import com.radarsense.app.domain.ModelUpdater
 import com.radarsense.app.domain.WindowDecoder
 import com.radarsense.app.domain.deviceName
 import java.io.File
+import kotlinx.coroutines.flow.map
+import com.radarsense.app.ui.components.fadingEdges
 import com.radarsense.app.ui.history.HistoryScreen
 import com.radarsense.app.ui.history.HistoryViewModel
 import com.radarsense.app.ui.nav.AppNavigationBar
@@ -66,7 +71,7 @@ class MainActivity : ComponentActivity() {
 
     private val historyViewModel: HistoryViewModel by viewModels {
         viewModelFactory {
-            initializer { HistoryViewModel(gestureLog) }
+            initializer { HistoryViewModel(gestureLog, settingsStore.settings.map { it.actionMapping }) }
         }
     }
 
@@ -138,7 +143,7 @@ private fun RadarSenseApp(
         modifier = Modifier.fillMaxSize(),
         bottomBar = { AppNavigationBar(selected = screen, onSelect = { screen = it }) },
     ) { innerPadding ->
-        Column(Modifier.padding(innerPadding)) {
+        Column(Modifier.padding(innerPadding).consumeWindowInsets(innerPadding).imePadding().fadingEdges()) {
             when (screen) {
                 Screen.Connect -> ConnectScreen(
                     state = state,
@@ -150,13 +155,25 @@ private fun RadarSenseApp(
                         screen = Screen.Live
                     },
                     onStop = viewModel::stop,
+                    mapping = historyState.mapping,
                 )
-                Screen.Live -> LiveScreen(state = state, frames = viewModel.latestFrame)
-                Screen.Actions -> ActionsScreen(state = actions)
+                Screen.Live -> LiveScreen(
+                    state = state,
+                    frames = viewModel.latestFrame,
+                    mapping = historyState.mapping,
+                    onOpenConnect = { screen = Screen.Connect },
+                )
+                Screen.Actions -> ActionsScreen(
+                    state = actions,
+                    mapping = historyState.mapping,
+                    anythingFired = actions != ActionState() || state.firedAtMs != null,
+                    onOpenConnect = { screen = Screen.Connect },
+                )
                 Screen.History -> HistoryScreen(
                     state = historyState,
                     onFilterChange = historyViewModel::setFilter,
                     onClear = historyViewModel::clear,
+                    onOpenConnect = { screen = Screen.Connect },
                 )
                 Screen.Settings -> SettingsScreen(
                     state = settingsState,

@@ -523,6 +523,16 @@ class StreamViewModelTest {
     }
 
     @Test
+    fun theScreenKnowsWhenTheLastFireHappened() {
+        startWith(prediction(gestureA, 0.9f), prediction(gestureA, 0.85f))
+        sendWindow(baseNanos)
+        assertEquals(null, state.firedAtMs)
+        sendWindow(baseNanos + 35_000_000L + 50_000_000L)
+        waitUntil("fire shown") { state.fireCount == 1 }
+        assertEquals(1_234L, state.firedAtMs)
+    }
+
+    @Test
     fun theExpectedGestureIsFoundInTheWindowEvenWhenTheNewestFrameHasNone() {
         val log = FakeLog()
         gestureLog = log
