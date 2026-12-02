@@ -6,24 +6,16 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Button
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
@@ -44,6 +36,8 @@ import com.radarsense.app.domain.deviceName
 import java.io.File
 import com.radarsense.app.ui.history.HistoryScreen
 import com.radarsense.app.ui.history.HistoryViewModel
+import com.radarsense.app.ui.nav.AppNavigationBar
+import com.radarsense.app.ui.nav.Screen
 import com.radarsense.app.ui.actions.ActionsScreen
 import com.radarsense.app.ui.settings.SettingsScreen
 import com.radarsense.app.ui.settings.SettingsViewModel
@@ -127,11 +121,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private enum class Screen(val title: String) {
-    Connect("Connect"), Live("Live"), Actions("Actions"), History("History"), Settings("Settings")
-}
-
-/** Five screens, switched by the row of buttons at the top. The row scrolls sideways on a narrow screen. */
+/** Five screens, switched by the tab bar at the bottom. */
 @Composable
 private fun RadarSenseApp(
     viewModel: StreamViewModel,
@@ -144,20 +134,11 @@ private fun RadarSenseApp(
     val settingsState by settingsViewModel.state.collectAsStateWithLifecycle()
     val historyState by historyViewModel.state.collectAsStateWithLifecycle()
 
-    Scaffold(modifier = Modifier.fillMaxSize()) { innerPadding ->
+    Scaffold(
+        modifier = Modifier.fillMaxSize(),
+        bottomBar = { AppNavigationBar(selected = screen, onSelect = { screen = it }) },
+    ) { innerPadding ->
         Column(Modifier.padding(innerPadding)) {
-            Row(
-                Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                for (s in Screen.entries) {
-                    if (s == screen) {
-                        Button(onClick = {}) { Text(s.title) }
-                    } else {
-                        OutlinedButton(onClick = { screen = s }) { Text(s.title) }
-                    }
-                }
-            }
             when (screen) {
                 Screen.Connect -> ConnectScreen(
                     state = state,
