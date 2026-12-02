@@ -33,9 +33,10 @@ import com.radarsense.app.domain.SettingsField
 import com.radarsense.app.domain.SettingsLimits
 import java.util.Locale
 
-private const val DATASET_CREDIT =
-    "Radar recordings: Infineon Frame-Labeled 60 GHz FMCW Radar Gesture Dataset, " +
-        "licensed under CC BY 4.0, DOI 10.5281/zenodo.15178095."
+internal const val DATASET_CREDIT =
+    "Radar recordings: Frame-Labeled 60 GHz FMCW Radar Gesture Dataset by Seifi, Sukianto and Carbonelli " +
+        "(Infineon and partners), 2025, licensed under CC BY 4.0, DOI 10.5281/zenodo.15178095. " +
+        "The recordings were processed for this project."
 
 @Composable
 fun SettingsScreen(
