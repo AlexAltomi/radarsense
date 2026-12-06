@@ -1,0 +1,44 @@
+{
+  "frozen_at_utc": "2026-12-06T20:40:27Z",
+  "git_commit": "26ff85ff6255a8819e61cbb83823af88a9a9343e",
+  "model_version": "cnn-v1-e12",
+  "model_dir": "D:\\radarsense-data\\models\\cnn-v1-e12",
+  "model_files": {
+    "best.pt": {
+      "sha256": "f454098121ae29d3c404d14ce2b3c59cd335d424614a5a2ac9f5bbfbe06c298d",
+      "bytes": 270895
+    },
+    "model_fp32.tflite": {
+      "sha256": "d76db82eae0f59dccf5459e417e9040bab2cd9bef3733f9b139ce48a80e4734e",
+      "bytes": 269544
+    },
+    "model_int8.tflite": {
+      "sha256": "068c83289382787c03765bda7397db896c7467b4745d5259bf99baa55955f7e2",
+      "bytes": 79256
+    },
+    "model_fp16.tflite": {
+      "sha256": "5b1da9b1efb2a1a9a5046568ae95821c5fcca2bd300695857b51e1447cf219c9",
+      "bytes": 141000
+    }
+  },
+  "int8_kind": "weight-only INT8 with ai-edge-quantizer (float32 activations)",
+  "detector": {
+    "threshold": 0.8,
+    "cooldown_ms": 600,
+    "window_frames": 32,
+    "stride_frames": 4
+  },
+  "sources": {
+    "android/app/src/main/java/com/radarsense/app/domain/GestureDetector.kt": "a39efc027d85be8afd57df65684a584fbfaee5db8de72d32dec8e82d06fa514f",
+    "backend/replay/replay/codec.py": "9d331dc55561b260143c6ba90bf86655dbdc4eeea1f0428968a8a967582c242e",
+    "dsp/radarsense_dsp/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "dsp/radarsense_dsp/cache.py": "f3827f0f3edbd49fe5f3b1e5d0435af118d481c1270c76e9bdf4021551785467",
+    "dsp/radarsense_dsp/constants.json": "e5a734fa10f3e2cbea89243e90f886dad6884a4c83d5c65255fc5beb23726718",
+    "dsp/radarsense_dsp/frames.py": "a57d25b2f220dc4ba886f680d585bcfd7e37803abf76312aa8d280ce573ba860",
+    "dsp/radarsense_dsp/io.py": "2a7077f052bdb63281de4f7f8b2af23886a10b92035c73d547626a3444dc4851",
+    "dsp/radarsense_dsp/labels.py": "8824de180cad341f7d5c86c6b0362cf5f47624d17ef8218eff01a24ca257bfc9",
+    "dsp/radarsense_dsp/windows.py": "05cbf05fde328c201d6124ae9cca04722a5b1018524d834266ed0d59b97de3ac",
+    "training/model.py": "e23cf5210879774eef638a3dbbf74aa9e5b2fc290d3919c51cee2902638eb7b0",
+    "training/splits.json": "603e92118351cf00d0c559abc8532ba7f11c7618c94f62a4ea4625deddfdf6f3"
+  }
+}
