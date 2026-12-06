@@ -23,12 +23,18 @@ Steps in Colab (a CPU runtime is enough):
 
 What it writes to --out-dir:
   model_fp32.tflite   BatchNorm folded into the convolutions, float32, NCHW, input (1, 32, 3, 32, 32).
-  model_int8.tflite   PT2E static INT8 (per-channel weights), calibrated on the 500 TRAIN-user windows of
-                      export_inputs.npz. The input and output stay float32. The calibration windows are the wire
-                      round trip of the cache, decoded with replay.codec.
+  model_int8.tflite   Real INT8 only. Three ways are tried in order and the first one that passes
+                      training/int8_check.py (clearly smaller than the FP32 file, with 8-bit tensors) is kept:
+                      PT2E static INT8 with fold_quantize=False, the same with fold_quantize=True, and weight-only
+                      INT8 with ai-edge-quantizer. The static ones are calibrated on the 500 TRAIN-user windows of
+                      export_inputs.npz, decoded with replay.codec; the input and output stay float32. If none
+                      passes, the file is not written and the script exits with code 2. int8_kind.txt says which
+                      variant was kept. The Week 4 file passed the macro-F1 check although it held float32 weights,
+                      which is why the size check exists.
   model_fp16.tflite   Weights stored as float16 (ai-edge-quantizer FLOAT_CASTING), if the API supports it.
 """
 import argparse
+import shutil
 import sys
 from pathlib import Path
 
@@ -39,6 +45,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "training"))
 sys.path.insert(0, str(ROOT / "backend" / "replay"))
 
+from int8_check import judge, tensors_of
 from model import MODEL_NAME, GestureCNN, fold_batchnorm
 
 from replay import codec
@@ -67,7 +74,9 @@ def convert_fp32(folded: GestureCNN, sample: torch.Tensor, path: Path):
     return edge
 
 
-def convert_int8(folded: GestureCNN, sample: torch.Tensor, calib: np.ndarray, path: Path) -> None:
+def convert_int8(
+    folded: GestureCNN, sample: torch.Tensor, calib: np.ndarray, path: Path, fold_quantize: bool = False
+) -> None:
     import litert_torch
     from litert_torch.quantize import pt2e_quantizer
     from torchao.quantization.pt2e import quantize_pt2e
@@ -80,8 +89,25 @@ def convert_int8(folded: GestureCNN, sample: torch.Tensor, calib: np.ndarray, pa
     with torch.no_grad():
         for window in calib:  # the observers record the range of every activation
             prepared(torch.from_numpy(window[None]))
-    quantized = quantize_pt2e.convert_pt2e(prepared, fold_quantize=False)
+    quantized = quantize_pt2e.convert_pt2e(prepared, fold_quantize=fold_quantize)
     litert_torch.convert(quantized, (sample,)).export(str(path))
+
+
+def convert_int8_weights(fp32_path: Path, path: Path) -> None:
+    """Store the weights as 8-bit integers with ai-edge-quantizer. The activations stay float32 (weight-only INT8)."""
+    from ai_edge_quantizer import qtyping, quantizer, recipe_manager
+    from ai_edge_quantizer.algorithm_manager import AlgorithmName
+
+    rm = recipe_manager.RecipeManager()
+    rm.add_weight_only_config(
+        regex=".*",
+        operation_name=qtyping.TFLOperationName.ALL_SUPPORTED,
+        num_bits=8,
+        algorithm_key=AlgorithmName.MIN_MAX_UNIFORM_QUANT,
+    )
+    qt = quantizer.Quantizer(str(fp32_path))
+    qt.load_quantization_recipe(rm.get_quantization_recipe())
+    qt.quantize().export_model(path, overwrite=True)
 
 
 def convert_fp16(fp32_path: Path, path: Path) -> None:
@@ -130,8 +156,31 @@ def main(argv: list[str] | None = None) -> int:
         print(f"(skipped the quick FP32 check: {e})")
 
     int8 = args.out_dir / "model_int8.tflite"
-    convert_int8(folded, sample, calib, int8)
-    print(f"Wrote {int8} ({size_kb(int8)}), calibrated on {len(calib)} windows.")
+    int8.unlink(missing_ok=True)
+    variants = [
+        ("static INT8 with PT2E, fold_quantize=False", lambda p: convert_int8(folded, sample, calib, p, fold_quantize=False)),
+        ("static INT8 with PT2E, fold_quantize=True", lambda p: convert_int8(folded, sample, calib, p, fold_quantize=True)),
+        ("weight-only INT8 with ai-edge-quantizer (float32 activations)", lambda p: convert_int8_weights(fp32, p)),
+    ]
+    chosen = None
+    for i, (name, build) in enumerate(variants, start=1):
+        trial = args.out_dir / f"int8_trial_{i}.tflite"
+        try:
+            build(trial)
+            ok, reason = judge(fp32.stat().st_size, trial.stat().st_size, tensors_of(trial))
+        except Exception as e:  # noqa: BLE001
+            print(f"INT8 variant {i} ({name}) failed: {type(e).__name__}: {e}")
+            continue
+        print(f"INT8 variant {i} ({name}): {size_kb(trial)}. {'REAL INT8' if ok else 'NOT REAL INT8'}. {reason}")
+        if ok and chosen is None:
+            chosen = (i, name, trial)
+    if chosen:
+        i, name, trial = chosen
+        shutil.copyfile(trial, int8)
+        (args.out_dir / "int8_kind.txt").write_text(f"{name}\n", encoding="utf-8")
+        print(f"Wrote {int8} ({size_kb(int8)}) from variant {i}: {name}. Calibration used {len(calib)} windows.")
+    else:
+        print("No INT8 variant is real INT8, so model_int8.tflite was NOT written. Do not report an INT8 number.")
 
     fp16 = args.out_dir / "model_fp16.tflite"
     try:
@@ -139,7 +188,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Wrote {fp16} ({size_kb(fp16)}).")
     except Exception as e:  # noqa: BLE001
         print(f"Float16 variant skipped: {type(e).__name__}: {e}")
-    return 0
+    return 0 if chosen else 2
 
 
 if __name__ == "__main__":
