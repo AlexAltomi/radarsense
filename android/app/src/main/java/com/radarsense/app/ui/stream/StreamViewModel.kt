@@ -90,7 +90,10 @@ data class StreamUiState(
     val droppedWindows: Long = 0,
     /** Windows that the classifier has finished. */
     val windowsClassified: Long = 0,
-)
+) {
+    /** Streaming, but the first window has not been classified yet: the model is still warming up. */
+    val modelStarting: Boolean get() = status is StreamStatus.Streaming && windowsClassified == 0L
+}
 
 /**
  * Shared by the Connect and Live screens. Owns the stream, the frame buffer and the classification of windows.

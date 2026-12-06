@@ -79,10 +79,10 @@ class EmptyAndLoadingStatesTest {
     }
 
     @Test
-    fun liveShowsNoSpinnerWhileStreaming() {
+    fun liveShowsNoSpinnerOnceTheModelIsRunning() {
         rule.setContent {
             RadarSenseTheme {
-                LiveScreen(StreamUiState(status = StreamStatus.Streaming), MutableStateFlow<Frame?>(null), nowMs = 0L)
+                LiveScreen(StreamUiState(status = StreamStatus.Streaming, windowsClassified = 1), MutableStateFlow<Frame?>(null), nowMs = 0L)
             }
         }
         rule.onNode(spinner).assertDoesNotExist()
@@ -118,6 +118,27 @@ class EmptyAndLoadingStatesTest {
             }
         }
         rule.onNode(spinner).assertIsDisplayed()
+    }
+
+    @Test
+    fun liveShowsModelStartingUntilTheFirstWindowIsClassified() {
+        rule.setContent {
+            RadarSenseTheme {
+                LiveScreen(StreamUiState(status = StreamStatus.Streaming, windowsClassified = 0), MutableStateFlow<Frame?>(null), nowMs = 0L)
+            }
+        }
+        rule.onNodeWithText("Model starting").performScrollTo().assertIsDisplayed()
+        rule.onNode(spinner).performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun liveHidesModelStartingOnceTheModelHasAnswered() {
+        rule.setContent {
+            RadarSenseTheme {
+                LiveScreen(StreamUiState(status = StreamStatus.Streaming, windowsClassified = 3), MutableStateFlow<Frame?>(null), nowMs = 0L)
+            }
+        }
+        rule.onNodeWithText("Model starting").assertDoesNotExist()
     }
 
     @Test
