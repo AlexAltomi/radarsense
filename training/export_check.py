@@ -7,7 +7,8 @@ and model_int8.tflite (from convert_litert.py in Colab). model_fp16.tflite is op
 
 It runs PyTorch (the checkpoint, CPU), the FP32 tflite and the INT8 tflite on the 1,000 VALIDATION windows of
 export_inputs.npz. Their input is the float32 decode of the uint8 wire frames, so the numbers describe what the app
-sees. It prints the top-1 agreement, the macro-F1 and the sizes, and writes golden.npz (the uint8 windows, their classes
+sees. It prints the top-1 agreement, the macro-F1 and the sizes, and first checks with int8_check.py that the INT8 file really stores 8-bit weights (a file that does not is
+refused, because the Week 4 file passed the macro-F1 check although it held float32 weights). It writes golden.npz (the uint8 windows, their classes
 and the logits) and model_card.json. If the INT8 macro-F1 is more than 1 point below FP32, float16 is marked as the
 fallback in the card. Test metrics stay empty until Week 11.
 """
@@ -34,6 +35,7 @@ from export_common import (
     top1_agreement,
     write_json,
 )
+from int8_check import judge, tensors_of
 from model import GestureCNN
 
 from replay import codec
@@ -121,6 +123,12 @@ def main(argv: list[str] | None = None) -> int:
     metrics, agreement, fallback = summarize(y, logits)
     files = {"pytorch": "best.pt", "fp32": FP32_NAME, "int8": INT8_NAME, "fp16": FP16_NAME}
     sizes = {k: (d / files[k]).stat().st_size for k in logits}
+
+    real_int8, int8_reason = judge(sizes["fp32"], sizes["int8"], tensors_of(d / INT8_NAME))
+    print(f"\nINT8 file check: {'real INT8' if real_int8 else 'NOT real INT8'}. {int8_reason}")
+    if not real_int8:
+        print(f"ERROR: {INT8_NAME} is not real INT8, so no INT8 number may be reported. Nothing was written.", file=sys.stderr)
+        return 1
 
     print(f"\n{'model':8} {'accuracy':>9} {'macro-F1':>9} {'size':>10}")
     for k, m in metrics.items():

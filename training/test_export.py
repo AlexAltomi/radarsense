@@ -213,7 +213,7 @@ def test_convert_litert_has_no_windows_or_cuda_dependency_at_import_time():
         for alias in (node.names if isinstance(node, ast.Import) else [None])
     }
     # litert_torch, torchao and ai_edge_quantizer are imported inside the functions, so the module imports without them.
-    assert top == {"argparse", "sys", "pathlib", "numpy", "torch", "model", "replay"}
+    assert top == {"argparse", "shutil", "sys", "pathlib", "numpy", "torch", "int8_check", "model", "replay"}
 
 
 def test_convert_litert_loads_the_checkpoint_and_decodes_the_calibration_windows(tmp_path):
