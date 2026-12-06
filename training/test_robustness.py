@@ -1,6 +1,7 @@
 """The robustness script must cut windows like training does and must never load the test users by accident."""
 import numpy as np
 import pytest
+import robustness
 from robustness import ANOMALIES, recording_windows, select_members, summarize
 
 from radarsense_dsp.io import ALLOW_TEST_ENV, Member
@@ -80,3 +81,12 @@ def test_summary_groups_by_anomaly_and_counts_windows():
     assert s["slow"]["accuracy"] == 1.0
     assert s["all"]["windows"] == 8
     assert "wrist" not in s and set(ANOMALIES) == {"fast", "slow", "wrist"}
+
+
+def test_the_final_run_is_refused_without_a_freeze(tmp_path, monkeypatch):
+    import freeze
+
+    monkeypatch.setattr(freeze, "FREEZE", tmp_path / "freeze.json")
+    monkeypatch.setenv("RADARSENSE_ALLOW_TEST", "1")
+    with pytest.raises(SystemExit, match="Not frozen"):
+        robustness.main(["--final", "--out", str(tmp_path / "out.md")])
