@@ -37,6 +37,7 @@ sys.path.insert(0, str(ROOT / "training"))
 
 from baseline import cls_label, evaluate
 from build_cache import build_commit
+from freeze import require_frozen
 from model import MODEL_NAME, GestureCNN
 
 from radarsense_dsp.cache import load_constants
@@ -208,6 +209,8 @@ def main(argv: list[str] | None = None) -> int:
     out = args.out or (OUT_FINAL if args.final else OUT_SECONDARY)
     if args.final and args.max_recordings:
         raise SystemExit("The final run uses every recording, so do not pass --max-recordings with it.")
+    if args.final:
+        require_frozen(args.checkpoint)  # the test users are evaluated once, only for the frozen model and settings
 
     try:
         members = select_members(list_members(args.zip), users)
