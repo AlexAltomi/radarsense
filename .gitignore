@@ -13,3 +13,5 @@ local.properties
 .idea/
 training/runs/
 training/checkpoints/
+# The report and its working files stay local; the screenshots are in docs/screenshots.
+/docs/report/
